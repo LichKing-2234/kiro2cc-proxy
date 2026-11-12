@@ -279,6 +279,7 @@ pub(crate) async fn finish_social_login(
         auth_method: Some("social".to_string()),
         client_id: None,
         client_secret: None,
+        kiro_api_key: None,
         provider: Some(provider.to_string()),
         token_endpoint: None,
         scopes: None,

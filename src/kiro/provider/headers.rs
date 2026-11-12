@@ -140,7 +140,7 @@ impl KiroProvider {
             headers.insert("x-amz-target", HeaderValue::from_static(target));
         }
 
-        if let Some(token_type) = ctx.credentials.external_idp_token_type() {
+        if let Some(token_type) = ctx.credentials.token_type_header() {
             headers.insert("TokenType", HeaderValue::from_static(token_type));
         }
 
@@ -214,9 +214,9 @@ impl KiroProvider {
             HeaderValue::from_str(&format!("Bearer {}", ctx.token)).unwrap(),
         );
 
-        // MCP 走 q.{region}.amazonaws.com 控制面，External IdP 同样需要身份类头，
-        // 否则上游按普通 OAuth token 校验会返回 Invalid token。
-        if let Some(token_type) = ctx.credentials.external_idp_token_type() {
+        // MCP 走 q.{region}.amazonaws.com 控制面，External IdP 与 API Key 同样需要
+        // 身份类头，否则上游按普通 OAuth token 校验会返回 Invalid token。
+        if let Some(token_type) = ctx.credentials.token_type_header() {
             headers.insert("TokenType", HeaderValue::from_static(token_type));
         }
 

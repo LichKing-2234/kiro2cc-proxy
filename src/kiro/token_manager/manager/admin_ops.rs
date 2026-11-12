@@ -4,13 +4,10 @@ use anyhow::Context;
 use super::super::entry::{CredentialEntry, DisabledReason};
 use super::super::refresh::{
     UsageLimitsUnsupportedError, get_usage_limits, get_usage_limits_without_profile_arn,
-    is_token_expired, is_token_expiring_soon, is_transient_usage_limits_error,
-    list_available_models, list_available_profiles, pick_profile_arn, sha256_hex,
-    validate_refresh_token,
+    is_transient_usage_limits_error, list_available_models, list_available_profiles,
+    pick_profile_arn, sha256_hex, validate_refresh_token,
 };
-use super::super::types::{
-    CredentialEntrySnapshot, ManagerSnapshot, MultiTokenManager, TOKEN_REFRESH_COOLDOWN,
-};
+use super::super::types::{CredentialEntrySnapshot, ManagerSnapshot, MultiTokenManager};
 use crate::kiro::model::available_models::AvailableModelsResponse;
 use crate::kiro::model::credentials::KiroCredentials;
 use crate::kiro::model::credentials::canonicalize_auth_method_value;
@@ -132,6 +129,7 @@ impl MultiTokenManager {
                     reserve_percent: e.credentials.reserve_percent,
                     reserve_credits: e.credentials.reserve_credits,
                     created_at: e.credentials.created_at.clone(),
+                    masked_api_key: e.credentials.masked_api_key(),
                 })
                 .collect(),
             current_id,
@@ -151,6 +149,7 @@ impl MultiTokenManager {
         update: &crate::admin::types::UpdateCredentialRequest,
     ) -> bool {
         update.refresh_token.is_some()
+            || update.kiro_api_key.is_some()
             || update.auth_method.is_some()
             || update.client_id.is_some()
             || update.client_secret.is_some()
@@ -207,6 +206,7 @@ impl MultiTokenManager {
             max_rpm,
             reserve_percent,
             reserve_credits,
+            kiro_api_key,
         } = update;
         [
             ("refreshToken", refresh_token.is_some()),
@@ -227,6 +227,7 @@ impl MultiTokenManager {
             ("maxRpm", max_rpm.is_some()),
             ("reservePercent", reserve_percent.is_some()),
             ("reserveCredits", reserve_credits.is_some()),
+            ("kiroApiKey", kiro_api_key.is_some()),
         ]
         .into_iter()
         .filter_map(|(name, present)| present.then_some(name))
@@ -244,6 +245,7 @@ impl MultiTokenManager {
         queried: &KiroCredentials,
     ) -> bool {
         current.refresh_token == queried.refresh_token
+            && current.kiro_api_key == queried.kiro_api_key
             && current.auth_method == queried.auth_method
             && current.client_id == queried.client_id
             && current.client_secret == queried.client_secret
@@ -320,14 +322,22 @@ impl MultiTokenManager {
 
     /// 确保账号进入可用池前已获取订阅等级
     async fn ensure_subscription_before_enable(&self, id: u64) -> anyhow::Result<()> {
-        let needs_lookup = {
+        let (needs_lookup, is_api_key) = {
             let entries = self.entries.lock();
             let entry = entries
                 .iter()
                 .find(|e| e.id == id)
                 .ok_or_else(|| anyhow::anyhow!("账号不存在: {}", id))?;
-            !Self::has_known_subscription(&entry.credentials)
+            (
+                !Self::has_known_subscription(&entry.credentials),
+                entry.credentials.is_api_key_credential(),
+            )
         };
+
+        // API Key 凭据没有订阅等级概念，也不查额度：跳过查询与订阅校验，允许直接启用
+        if is_api_key {
+            return Ok(());
+        }
 
         if !needs_lookup {
             return Ok(());
@@ -453,75 +463,24 @@ impl MultiTokenManager {
 
     /// 按账号 id 取最新 credentials 与有效 access_token
     ///
-    /// 封装 token 刷新逻辑（含冷却期、double-check、持久化），供 get_usage_limits_for
-    /// 与 list_available_models_for 复用，消除按 id 查询时的刷新逻辑重复。
+    /// 统一委托 `try_ensure_token`：它已处理 API Key 短路、双重检查锁、
+    /// 刷新冷却与刷新后回写。此前这里复制了一份刷新逻辑，漏掉 API Key 短路分支——
+    /// API Key 凭据没有 expires_at，is_token_expired 会 unwrap_or(true)，
+    /// 于是每次额度/模型查询都必然走刷新、撞上 refresh_token 的拒绝守卫而 100% 失败。
     async fn acquire_token_for_id(&self, id: u64) -> anyhow::Result<(KiroCredentials, String)> {
-        let credentials = {
+        let (credentials, identity_version) = {
             let entries = self.entries.lock();
             entries
                 .iter()
                 .find(|e| e.id == id)
-                .map(|e| e.credentials.clone())
+                .map(|e| (e.credentials.clone(), e.identity_version))
                 .ok_or_else(|| anyhow::anyhow!("账号不存在: {}", id))?
         };
 
-        // 检查是否需要刷新 token
-        let needs_refresh = is_token_expired(&credentials) || is_token_expiring_soon(&credentials);
-
-        let token = if needs_refresh {
-            let _guard = self.refresh_lock.lock().await;
-            let _identity_guard = self.credential_identity_lock.lock().await;
-            let current_creds = {
-                let entries = self.entries.lock();
-                entries
-                    .iter()
-                    .find(|e| e.id == id)
-                    .map(|e| e.credentials.clone())
-                    .ok_or_else(|| anyhow::anyhow!("账号不存在: {}", id))?
-            };
-
-            if is_token_expired(&current_creds) || is_token_expiring_soon(&current_creds) {
-                // 冷却期检查：仅对"即将过期"生效，已过期必须立即刷新
-                let skip_for_cooldown = !is_token_expired(&current_creds) && {
-                    let entries = self.entries.lock();
-                    entries
-                        .iter()
-                        .find(|e| e.id == id)
-                        .and_then(|e| e.last_refreshed_at)
-                        .map(|t| t.elapsed() < TOKEN_REFRESH_COOLDOWN)
-                        .unwrap_or(false)
-                };
-                if skip_for_cooldown {
-                    tracing::debug!("Token 即将过期但在冷却期内（30s），跳过刷新");
-                    current_creds
-                        .access_token
-                        .clone()
-                        .ok_or_else(|| anyhow::anyhow!("冷却期内无 access_token"))?
-                } else {
-                    let refreshed_creds = self.refresh_with_cached_client(&current_creds).await?;
-                    let committed_creds = self.commit_refreshed_credentials_if_identity_matches(
-                        id,
-                        &current_creds,
-                        &refreshed_creds,
-                    )?;
-                    // 持久化失败只记录警告，不影响本次请求
-                    if let Err(e) = self.persist_credentials() {
-                        tracing::warn!("Token 刷新后持久化失败（不影响本次请求）: {}", e);
-                    }
-                    committed_creds
-                        .access_token
-                        .ok_or_else(|| anyhow::anyhow!("刷新后无 access_token"))?
-                }
-            } else {
-                current_creds
-                    .access_token
-                    .ok_or_else(|| anyhow::anyhow!("账号无 access_token"))?
-            }
-        } else {
-            credentials
-                .access_token
-                .ok_or_else(|| anyhow::anyhow!("账号无 access_token"))?
-        };
+        let ctx = self
+            .try_ensure_token(id, &credentials, identity_version)
+            .await?;
+        let token = ctx.token;
 
         // 返回最新 credentials（刷新后从 entries 重新取，保证 subscription_title 等字段最新）
         let credentials = {
@@ -537,6 +496,10 @@ impl MultiTokenManager {
     }
 
     /// 获取指定账号的使用额度（Admin API 与调度共享按账号粒度的 singleflight 串行锁）
+    ///
+    /// API Key 凭据同样支持查询：控制面 `/getUsageLimits` 接受 ksk_ 静态 Bearer，
+    /// 但必须带 `TokenType: API_KEY`（见 `send_usage_limits_request`）。额度/订阅
+    /// 只读查询，不消耗请求额度。
     pub async fn get_usage_limits_for(&self, id: u64) -> anyhow::Result<UsageLimitsResponse> {
         let lock = self.balance_refresh_lock_for(id);
         let _refresh_guard = lock.lock().await;
@@ -793,15 +756,22 @@ impl MultiTokenManager {
     pub async fn add_credential(&self, new_cred: KiroCredentials) -> anyhow::Result<u64> {
         let _operation_guard = self.credential_admin_lock.lock().await;
 
-        // 1. 基本验证
+        // 1. 基本验证（API Key 凭据在此改校验 kiroApiKey 非空）
         validate_refresh_token(&new_cred)?;
         let initially_disabled = new_cred.disabled;
 
         // 2. 基于 refreshToken 的 SHA-256 哈希检测重复
         self.ensure_not_duplicate(&new_cred)?;
 
-        // 3. 尝试刷新 Token 验证账号有效性
-        let validated_cred = self.refresh_with_cached_client(&new_cred).await?;
+        // 3. 验证账号有效性
+        //
+        // API Key 凭据无刷新流程可用于验证，直接接受配置（有效性在首次真实
+        // 调用时由上游判定）；OAuth 凭据仍走一次刷新以尽早发现无效 token。
+        let validated_cred = if new_cred.is_api_key_credential() {
+            new_cred.clone()
+        } else {
+            self.refresh_with_cached_client(&new_cred).await?
+        };
 
         // 4–7. 入库（ID 分配 / 元数据覆盖 / profileArn 补全 / 持久化）
         self.finalize_new_entry(validated_cred, &new_cred, initially_disabled)
@@ -907,27 +877,38 @@ impl MultiTokenManager {
             .map(|e| e.id)
     }
 
-    /// 校验待入库凭据的 refreshToken 未与现有账号重复
+    /// 校验待入库凭据的主密钥未与现有账号重复
+    ///
+    /// API Key 凭据按 `kiroApiKey` 哈希比对，OAuth 凭据按 `refreshToken`：
+    /// 两者是不同来源的凭据，不能互相比较。
     fn ensure_not_duplicate(&self, cred: &KiroCredentials) -> anyhow::Result<()> {
-        let token = cred
-            .refresh_token
-            .as_deref()
-            .ok_or_else(|| anyhow::anyhow!("缺少 refreshToken"))?;
-        let target = sha256_hex(token);
+        let is_api_key = cred.is_api_key_credential();
+        let (target, dup_field) = if is_api_key {
+            let key = cred
+                .kiro_api_key
+                .as_deref()
+                .ok_or_else(|| anyhow::anyhow!("缺少 kiroApiKey"))?;
+            (sha256_hex(key), "kiroApiKey")
+        } else {
+            let token = cred
+                .refresh_token
+                .as_deref()
+                .ok_or_else(|| anyhow::anyhow!("缺少 refreshToken"))?;
+            (sha256_hex(token), "refreshToken")
+        };
         let duplicate = {
             let entries = self.entries.lock();
             entries.iter().any(|entry| {
-                entry
-                    .credentials
-                    .refresh_token
-                    .as_deref()
-                    .map(sha256_hex)
-                    .as_deref()
-                    == Some(target.as_str())
+                let existing = if is_api_key {
+                    entry.credentials.kiro_api_key.as_deref()
+                } else {
+                    entry.credentials.refresh_token.as_deref()
+                };
+                existing.map(sha256_hex).as_deref() == Some(target.as_str())
             })
         };
         if duplicate {
-            anyhow::bail!("账号已存在（refreshToken 重复）");
+            anyhow::bail!("账号已存在（{} 重复）", dup_field);
         }
         Ok(())
     }
@@ -970,9 +951,12 @@ impl MultiTokenManager {
 
         // 5. 设置 ID 并保留用户输入的元数据
         validated_cred.id = Some(new_id);
-        // 用户显式填写的 profileArn 优先；否则保留刷新响应中自动获取到的值
-        // （企业版 IdC 刷新通常不返回 profileArn，必须由用户手动提供）
-        if new_cred.profile_arn.is_some() {
+        if validated_cred.is_api_key_credential() {
+            // API Key 凭据（Kiro CLI 语义）不携带 profileArn，显式填写也清掉
+            validated_cred.profile_arn = None;
+        } else if new_cred.profile_arn.is_some() {
+            // 用户显式填写的 profileArn 优先；否则保留刷新响应中自动获取到的值
+            // （企业版 IdC 刷新通常不返回 profileArn，必须由用户手动提供）
             validated_cred.profile_arn = new_cred.profile_arn.clone();
         }
         validated_cred.priority = new_cred.priority;
@@ -982,6 +966,7 @@ impl MultiTokenManager {
             .map(|m| canonicalize_auth_method_value(m).to_string());
         validated_cred.client_id = new_cred.client_id.clone();
         validated_cred.client_secret = new_cred.client_secret.clone();
+        validated_cred.kiro_api_key = new_cred.kiro_api_key.clone();
         validated_cred.region = new_cred.region.clone();
         validated_cred.auth_region = new_cred.auth_region.clone();
         validated_cred.api_region = new_cred.api_region.clone();
@@ -1103,8 +1088,12 @@ impl MultiTokenManager {
             Self::apply_update_fields(&mut cred, &update);
             cred
         };
-        // refreshToken / clientId / IdC 的 clientSecret 变更，需要先试刷新验证，失败则不写入
-        let needs_revalidation = Self::update_requires_revalidation(&update, &temp_cred);
+        // refreshToken / clientId / IdC 的 clientSecret 变更，需要先试刷新验证，失败则不写入。
+        // 但 API Key 凭据不存在刷新语义：更新后若仍是 API Key 凭据（本次带了 kiroApiKey，
+        // 或账号原本就是 API Key 且未被清空），必须跳过重新验证，否则会走到
+        // refresh_token() 的拒绝守卫上直接报错。
+        let needs_revalidation = Self::update_requires_revalidation(&update, &temp_cred)
+            && !temp_cred.is_api_key_credential();
         let identity_changed = Self::update_changes_subscription_identity(&update);
         let mut need_save_stats_for_identity = false;
 
@@ -1190,6 +1179,13 @@ impl MultiTokenManager {
                 None
             } else {
                 Some(ci.clone())
+            };
+        }
+        if let Some(ref ak) = update.kiro_api_key {
+            cred.kiro_api_key = if ak.trim().is_empty() {
+                None
+            } else {
+                Some(ak.clone())
             };
         }
         if let Some(ref pa) = update.profile_arn {
@@ -1280,6 +1276,11 @@ impl MultiTokenManager {
         }
         if let Some(rc) = update.reserve_credits {
             cred.reserve_credits = rc;
+        }
+        // API Key 凭据不携带 profileArn：无论本次更新带没带 profileArn 都清空
+        // （与 kiro-go NormalizeAPIKeyAccount 的 ProfileArn = "" 一致）
+        if cred.is_api_key_credential() {
+            cred.profile_arn = None;
         }
         if identity_updated {
             cred.subscription_title = None;

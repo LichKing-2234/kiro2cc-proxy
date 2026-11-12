@@ -359,6 +359,7 @@ fn build_device_credential(
         auth_method: Some("idc".to_string()),
         client_id: Some(client_id),
         client_secret: Some(client_secret),
+        kiro_api_key: None,
         // Builder ID 不写 provider（前端按 auth_method=idc 派生展示）；
         // Enterprise 写 "Enterprise"，与 normalizeImportProvider 口径一致
         provider: enterprise.then(|| "Enterprise".to_string()),
