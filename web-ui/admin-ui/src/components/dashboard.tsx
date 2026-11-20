@@ -93,6 +93,7 @@ export function Dashboard({ onLogout }: DashboardProps) {
   const [kiroSocialDialogOpen, setKiroSocialDialogOpen] = useState(false)
   const [kiroDeviceDialogOpen, setKiroDeviceDialogOpen] = useState(false)
   const [kiroLoginChoiceOpen, setKiroLoginChoiceOpen] = useState(false)
+  const [kiroApiKeyDialogOpen, setKiroApiKeyDialogOpen] = useState(false)
   const [batchImportDialogOpen, setBatchImportDialogOpen] = useState(false)
   const [exportDialogOpen, setExportDialogOpen] = useState(false)
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set())
@@ -1049,6 +1050,8 @@ export function Dashboard({ onLogout }: DashboardProps) {
         setKiroDeviceDialogOpen={setKiroDeviceDialogOpen}
         kiroLoginChoiceOpen={kiroLoginChoiceOpen}
         setKiroLoginChoiceOpen={setKiroLoginChoiceOpen}
+        kiroApiKeyDialogOpen={kiroApiKeyDialogOpen}
+        setKiroApiKeyDialogOpen={setKiroApiKeyDialogOpen}
         batchImportDialogOpen={batchImportDialogOpen}
         setBatchImportDialogOpen={setBatchImportDialogOpen}
         exportDialogOpen={exportDialogOpen}

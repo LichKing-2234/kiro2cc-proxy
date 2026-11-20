@@ -5,6 +5,7 @@ import { ModelsDialog } from '@/components/models-dialog'
 import { BatchImportDialog } from '@/components/batch-import-dialog'
 import { ExportAccountsDialog } from '@/components/export-accounts-dialog'
 import { KiroLoginChoiceDialog } from '@/components/kiro-login-choice-dialog'
+import { KiroApiKeyDialog } from '@/components/kiro-api-key-dialog'
 import { KiroSocialLoginDialog } from '@/components/kiro-social-login-dialog'
 import { KiroDeviceLoginDialog } from '@/components/kiro-device-login-dialog'
 import { BatchVerifyDialog } from '@/components/batch-verify-dialog'
@@ -26,6 +27,8 @@ interface DashboardDialogsProps {
   setKiroDeviceDialogOpen: (v: boolean) => void
   kiroLoginChoiceOpen: boolean
   setKiroLoginChoiceOpen: (v: boolean) => void
+  kiroApiKeyDialogOpen: boolean
+  setKiroApiKeyDialogOpen: (v: boolean) => void
   batchImportDialogOpen: boolean
   setBatchImportDialogOpen: (v: boolean) => void
   exportDialogOpen: boolean
@@ -53,6 +56,8 @@ export function DashboardDialogs({
   setKiroDeviceDialogOpen,
   kiroLoginChoiceOpen,
   setKiroLoginChoiceOpen,
+  kiroApiKeyDialogOpen,
+  setKiroApiKeyDialogOpen,
   batchImportDialogOpen,
   setBatchImportDialogOpen,
   exportDialogOpen,
@@ -79,6 +84,10 @@ export function DashboardDialogs({
           setKiroLoginChoiceOpen(false)
           setKiroDeviceDialogOpen(true)
         }}
+        onChooseApiKey={() => {
+          setKiroLoginChoiceOpen(false)
+          setKiroApiKeyDialogOpen(true)
+        }}
       />
 
       {/* Kiro OAuth 登录对话框 */}
@@ -100,7 +109,11 @@ export function DashboardDialogs({
         onOpenChange={setModelsDialogOpen}
       />
 
-      {/* 添加凭据对话框 */}
+      {/* 用 Kiro API Key 添加账号（fork 独有）：API Key 凭据没有 OAuth 流程 */}
+      <KiroApiKeyDialog
+        open={kiroApiKeyDialogOpen}
+        onOpenChange={setKiroApiKeyDialogOpen}
+      />
 
       {/* 批量导入对话框 */}
       <BatchImportDialog

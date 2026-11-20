@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Harllan He. Licensed under MIT.
 import { useTranslation } from 'react-i18next'
-import { ChevronRight, KeyRound, UserRoundPlus } from 'lucide-react'
+import { ChevronRight, KeyRound, ShieldCheck, UserRoundPlus } from 'lucide-react'
 import {
   Dialog,
   DialogContent,
@@ -14,14 +14,21 @@ interface KiroLoginChoiceDialogProps {
   onOpenChange: (open: boolean) => void
   onChooseSocial: () => void
   onChooseDevice: () => void
+  onChooseApiKey: () => void
 }
 
-/** 登录方式选择弹窗：原下拉菜单改为弹窗，点击后进入对应登录流程 */
+/**
+ * 登录方式选择弹窗：点击后进入对应建号流程。
+ *
+ * 第三个入口「Kiro API Key」是 fork 独有能力：上游把建号收敛到 Social / 设备码
+ * 与 KAM 导入后，API Key 凭据没有 OAuth 流程可走，这里单独保留一个粘贴入口。
+ */
 export function KiroLoginChoiceDialog({
   open,
   onOpenChange,
   onChooseSocial,
   onChooseDevice,
+  onChooseApiKey,
 }: KiroLoginChoiceDialogProps) {
   const { t } = useTranslation()
 
@@ -39,6 +46,13 @@ export function KiroLoginChoiceDialog({
       title: t('credentials.kiroLoginDeviceTitle'),
       desc: t('credentials.kiroLoginDeviceDesc'),
       onSelect: onChooseDevice,
+    },
+    {
+      key: 'api_key',
+      icon: ShieldCheck,
+      title: t('credentials.kiroApiKeyMenuItem'),
+      desc: t('credentials.kiroApiKeyMenuItemDesc'),
+      onSelect: onChooseApiKey,
     },
   ]
 
