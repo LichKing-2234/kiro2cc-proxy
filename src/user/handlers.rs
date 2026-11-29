@@ -30,6 +30,7 @@ pub async fn login(
             name,
             spending_limit,
             limit_unit,
+            quota_window,
             ..
         } => {
             // 查询用量
@@ -43,6 +44,7 @@ pub async fn login(
                 name,
                 spending_limit,
                 limit_unit,
+                quota_window,
                 total_cost: summary.total_cost,
                 total_credits: summary.total_credits,
                 expires_at: key_info.and_then(|k| k.expires_at.map(|t| t.to_rfc3339())),
@@ -87,11 +89,16 @@ pub async fn get_usage(
     let keys = state.api_key_manager.list();
     let key_info = keys.iter().find(|k| k.id == ctx.key_id);
 
+    // 月度额度：额外给出当月（CST）用量，前端据此画「当月 / 额度」而不是「累计 / 额度」
+    let month = crate::model::usage::cst_current_month();
+    let month_totals = state.usage_tracker.get_month_totals(ctx.key_id, &month);
+
     let response = UsageResponse {
         id: ctx.key_id,
         name: ctx.key_name,
         spending_limit: ctx.spending_limit,
         limit_unit: ctx.limit_unit,
+        quota_window: ctx.quota_window,
         expires_at: key_info.and_then(|k| k.expires_at.map(|t| t.to_rfc3339())),
         duration_days: key_info.and_then(|k| k.duration_days),
         activated_at: key_info.and_then(|k| k.activated_at.map(|t| t.to_rfc3339())),
@@ -101,8 +108,33 @@ pub async fn get_usage(
         total_cost: summary.total_cost,
         total_credits: summary.total_credits,
         by_model: summary.by_model,
+        month,
+        month_requests: month_totals.requests,
+        month_cost: month_totals.cost,
+        month_credits: month_totals.credits,
+        month_credits_saved: month_totals.credits_saved,
     };
     Json(response)
+}
+
+/// GET /api/user/usage/daily?days=30
+/// 当前 Key 的逐日用量（CST），默认最近 30 天；供用户端「按时间看用量」
+pub async fn get_daily_usage(
+    State(state): State<UserState>,
+    Extension(ctx): Extension<UserContext>,
+    axum::extract::Query(params): axum::extract::Query<HashMap<String, String>>,
+) -> impl IntoResponse {
+    let days = params
+        .get("days")
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(30)
+        .clamp(1, 366);
+    Json(
+        state
+            .usage_tracker
+            .get_range_summary_for_key(ctx.key_id, days),
+    )
+    .into_response()
 }
 
 /// GET /api/user/usage/records?page=1&page_size=50
@@ -188,6 +220,7 @@ pub struct LoginResponse {
     pub name: String,
     pub spending_limit: Option<f64>,
     pub limit_unit: String,
+    pub quota_window: String,
     pub total_cost: f64,
     pub total_credits: f64,
     pub expires_at: Option<String>,
@@ -202,6 +235,7 @@ pub struct UsageResponse {
     pub name: String,
     pub spending_limit: Option<f64>,
     pub limit_unit: String,
+    pub quota_window: String,
     pub expires_at: Option<String>,
     pub duration_days: Option<f64>,
     pub activated_at: Option<String>,
@@ -211,4 +245,10 @@ pub struct UsageResponse {
     pub total_cost: f64,
     pub total_credits: f64,
     pub by_model: Vec<crate::model::usage::ModelUsage>,
+    /// 当月（CST）`YYYY-MM` 与当月用量，月度额度展示用
+    pub month: String,
+    pub month_requests: u64,
+    pub month_cost: f64,
+    pub month_credits: f64,
+    pub month_credits_saved: f64,
 }

@@ -276,9 +276,33 @@ pub struct Config {
     #[serde(default)]
     pub debug_logs: bool,
 
+    /// 新建 Key 的默认月度额度（credits），None = 不设默认额度（旧行为）
+    ///
+    /// 配置后：
+    /// - `POST /api/admin/api-keys` 未显式传 `spendingLimit` 时，按本值创建
+    ///   `limitUnit=credits` / `quotaWindow=monthly` 的 Key；
+    /// - 进程启动时把**名称等于该策略来源的外部 Key**（`monthly_quota_key_prefix`）
+    ///   的存量 Key 一次性套用同一额度（幂等，已符合的不写盘）。
+    ///
+    /// 只影响 `prefix` 匹配的 Key；手工创建的 Key（如 `claude`、`agent`）保持原额度。
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub monthly_quota_credits: Option<f64>,
+
+    /// 套用 `monthly_quota_credits` 的 Key 名前缀，默认 `sub2api-`
+    ///
+    /// 与 kiro-native-gateway 自动建 Key 的命名（`sub2api-<user_id>-<identity>`）对齐：
+    /// 只给「网关自动建的 Key」加默认额度，不影响管理员手工 Key。
+    #[serde(default = "default_monthly_quota_key_prefix")]
+    pub monthly_quota_key_prefix: String,
+
     /// 配置文件路径（运行时元数据，不写入 JSON）
     #[serde(skip)]
     config_path: Option<PathBuf>,
+}
+
+fn default_monthly_quota_key_prefix() -> String {
+    "sub2api-".to_string()
 }
 
 fn default_credential_keep_alive_hours() -> u32 {
@@ -372,6 +396,8 @@ impl Default for Config {
             dump_kiro_body: false,
             log_file: None,
             debug_logs: false,
+            monthly_quota_credits: None,
+            monthly_quota_key_prefix: default_monthly_quota_key_prefix(),
             config_path: None,
         }
     }
@@ -543,6 +569,18 @@ impl Config {
             && let Ok(n) = v.parse::<u32>()
         {
             self.write_chunking_max_lines = n;
+        }
+        // 月度额度默认值（Helm 注入）；解析失败保留配置文件里的值，不让容器起不来
+        if let Ok(v) = env::var("MONTHLY_QUOTA_CREDITS") {
+            match v.trim().parse::<f64>() {
+                Ok(n) if n.is_finite() && n > 0.0 => self.monthly_quota_credits = Some(n),
+                _ => tracing::warn!("MONTHLY_QUOTA_CREDITS 非法（需为正数），已忽略: {v}"),
+            }
+        }
+        if let Ok(v) = env::var("MONTHLY_QUOTA_KEY_PREFIX")
+            && !v.trim().is_empty()
+        {
+            self.monthly_quota_key_prefix = v.trim().to_string();
         }
 
         // CacheSimulationConfig 嵌套字段覆盖

@@ -9,19 +9,21 @@ import { ApiKeyTable } from '@/components/api-key-table'
 import { ApiKeyRow, type KeyStatus } from '@/components/api-key-row'
 import { ApiKeyPanelFoot } from '@/components/api-key-panel-foot'
 import { Button } from '@/components/ui/button'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQueries, useQueryClient } from '@tanstack/react-query'
 import { useApiKeys, useCreateApiKey, useUpdateApiKey, useDeleteApiKey, useAllUsage, useResetKeyUsage, useRpm, useCredentials, useCredentialBalances, useDailyUsage } from '@/hooks/use-credentials'
 import { CreateKeyDialog } from '@/components/api-keys/create-key-dialog'
 import { EditKeyDialog } from '@/components/api-keys/edit-key-dialog'
 import { PurgeDialog } from '@/components/api-keys/purge-dialog'
 import {
   deleteApiKey as deleteApiKeyApi,
+  getKeyUsageRange,
   resetKeyUsage as resetKeyUsageApi,
   updateApiKey as updateApiKeyApi,
 } from '@/api/credentials'
 import { extractErrorMessage } from '@/lib/utils'
 import { copyToClipboard as writeToClipboard } from '@/lib/clipboard'
 import { importToCcSwitch, type CcSwitchApp } from '@/lib/ccswitch'
+import { cstMonthStart, cstToday } from '@/lib/cst'
 import { localeTag } from '@/lib/locale'
 import { confirmDialog } from '@/components/ui/confirm-dialog'
 import type { ApiKeyItem, UsageSummary } from '@/types/api'
@@ -42,6 +44,7 @@ export function ApiKeysPanel({ onViewDetail }: ApiKeysPanelProps) {
   const [newDurationUnit, setNewDurationUnit] = useState<'days' | 'hours'>('days')
   const [newSpendingLimit, setNewSpendingLimit] = useState(100)
   const [newLimitUnit, setNewLimitUnit] = useState<'usd' | 'credits'>('usd')
+  const [newQuotaWindow, setNewQuotaWindow] = useState<'lifetime' | 'monthly'>('lifetime')
   /** 是否选择"无限额度"，默认开启（不限制消费额度） */
   const [newUnlimited, setNewUnlimited] = useState(true)
   const [newBoundCredentialIds, setNewBoundCredentialIds] = useState<number[]>([])
@@ -55,6 +58,7 @@ export function ApiKeysPanel({ onViewDetail }: ApiKeysPanelProps) {
   const [editBoundCredentialIds, setEditBoundCredentialIds] = useState<number[]>([])
   const [editSpendingLimit, setEditSpendingLimit] = useState(50)
   const [editLimitUnit, setEditLimitUnit] = useState<'usd' | 'credits'>('usd')
+  const [editQuotaWindow, setEditQuotaWindow] = useState<'lifetime' | 'monthly'>('lifetime')
   const [copiedId, setCopiedId] = useState<number | null>(null)
   const [copiedType, setCopiedType] = useState<'cc' | 'codex' | null>(null)
   const [sortBy, setSortBy] = useState<SortBy>('serial')
@@ -121,6 +125,25 @@ export function ApiKeysPanel({ onViewDetail }: ApiKeysPanelProps) {
   // 构建 key_id -> usage 的映射
   const usageMap = new Map<number, UsageSummary>()
   usageData?.forEach((u) => usageMap.set(u.apiKeyId, u))
+
+  // 月度额度 Key 的当月用量：只对 quotaWindow=monthly 的 Key 拉一次区间汇总（本月 1 号至今），
+  // 累计口径的 Key 不请求，避免为无关 Key 增加一次日汇总扫描。
+  const monthlyKeys = (apiKeys ?? []).filter((k) => k.quotaWindow === 'monthly')
+  const monthlyKeyIds = monthlyKeys.map((k) => k.id).sort((a, b) => a - b)
+  const monthStart = cstMonthStart()
+  const monthRangeQueries = useQueries({
+    queries: monthlyKeyIds.map((id) => ({
+      queryKey: ['keyUsageRange', id, { start: monthStart, end: cstToday() }],
+      queryFn: () => getKeyUsageRange(id, { start: monthStart, end: cstToday() }),
+      refetchInterval: 60000,
+    })),
+  })
+  const monthUsageOf = (id: number) => {
+    const idx = monthlyKeyIds.indexOf(id)
+    if (idx < 0) return undefined
+    const data = monthRangeQueries[idx]?.data
+    return data ? { credits: data.totalCredits, cost: data.totalCost } : undefined
+  }
 
   const handleResetUsage = async (key: ApiKeyItem) => {
     if (!(await confirmDialog(t('apiKeys.confirmResetUsage', { name: key.name })))) return
@@ -201,7 +224,12 @@ export function ApiKeysPanel({ onViewDetail }: ApiKeysPanelProps) {
           ? newDuration !== null
             ? { durationDays: toDays(newDuration, newDurationUnit) }
             : {}
-          : { spendingLimit: newUnlimited ? null : newSpendingLimit, limitUnit: newLimitUnit }),
+          : {
+              spendingLimit: newUnlimited ? null : newSpendingLimit,
+              limitUnit: newLimitUnit,
+              // 只有在设了额度时周期才有意义；不限额度时保持后端默认 lifetime
+              ...(newUnlimited ? {} : { quotaWindow: newQuotaWindow }),
+            }),
         boundCredentialIds: newBoundCredentialIds.length > 0 ? newBoundCredentialIds : null,
       },
       {
@@ -214,6 +242,7 @@ export function ApiKeysPanel({ onViewDetail }: ApiKeysPanelProps) {
           setNewDurationUnit('days')
           setNewSpendingLimit(100)
           setNewLimitUnit('usd')
+          setNewQuotaWindow('lifetime')
           setNewUnlimited(true)
           setNewBoundCredentialIds([])
         },
@@ -243,6 +272,7 @@ export function ApiKeysPanel({ onViewDetail }: ApiKeysPanelProps) {
     } else {
       data.spendingLimit = editSpendingLimit
       data.limitUnit = editLimitUnit
+      data.quotaWindow = editQuotaWindow
       data.expiresAt = null // 清除过期时间
       data.durationDays = null // 清除懒激活
     }
@@ -286,11 +316,13 @@ export function ApiKeysPanel({ onViewDetail }: ApiKeysPanelProps) {
       setEditMode('quota')
       setEditSpendingLimit(key.spendingLimit)
       setEditLimitUnit(key.limitUnit ?? 'usd')
+      setEditQuotaWindow(key.quotaWindow ?? 'lifetime')
       setEditDuration(1)
     } else {
       setEditMode('date')
       setEditSpendingLimit(50)
       setEditLimitUnit('usd')
+      setEditQuotaWindow('lifetime')
       if (key.durationDays != null && key.durationDays < 1) {
         setEditDuration(Math.round(key.durationDays * 24 * 100) / 100)
         setEditDurationUnit('hours')
@@ -726,6 +758,7 @@ export function ApiKeysPanel({ onViewDetail }: ApiKeysPanelProps) {
             statusTitle={statusTitleOf(apiKey)}
             expiringInDays={expiringInDaysOf(apiKey)}
             usage={usageMap.get(apiKey.id)}
+            monthUsage={monthUsageOf(apiKey.id)}
             rpm={rpmData?.byApiKey?.[String(apiKey.id)] ?? 0}
             bound={boundOf(apiKey)}
             selected={selectedIds.has(apiKey.id)}
@@ -761,6 +794,8 @@ export function ApiKeysPanel({ onViewDetail }: ApiKeysPanelProps) {
         setNewSpendingLimit={setNewSpendingLimit}
         newLimitUnit={newLimitUnit}
         setNewLimitUnit={setNewLimitUnit}
+        newQuotaWindow={newQuotaWindow}
+        setNewQuotaWindow={setNewQuotaWindow}
         newUnlimited={newUnlimited}
         setNewUnlimited={setNewUnlimited}
         newBoundCredentialIds={newBoundCredentialIds}
@@ -796,6 +831,8 @@ export function ApiKeysPanel({ onViewDetail }: ApiKeysPanelProps) {
         setEditSpendingLimit={setEditSpendingLimit}
         editLimitUnit={editLimitUnit}
         setEditLimitUnit={setEditLimitUnit}
+        editQuotaWindow={editQuotaWindow}
+        setEditQuotaWindow={setEditQuotaWindow}
         credentials={credentials?.credentials}
         credentialBalanceMap={credentialBalanceMap}
         editCredDropdownRef={editCredDropdownRef}

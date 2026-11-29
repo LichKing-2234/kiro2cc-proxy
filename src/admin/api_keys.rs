@@ -55,13 +55,17 @@ pub async fn create_api_key(
         return (StatusCode::SERVICE_UNAVAILABLE, Json(error)).into_response();
     };
 
+    // 显式 null = 不限额度，不能落进默认月度策略
+    let allow_default_quota = !matches!(payload.spending_limit, Some(None));
     match manager.create(
         payload.name,
         payload.expires_at,
-        payload.spending_limit,
+        payload.spending_limit.flatten(),
         payload.limit_unit,
+        payload.quota_window,
         payload.duration_days,
         payload.bound_credential_ids,
+        allow_default_quota,
     ) {
         Ok(api_key) => (StatusCode::CREATED, Json(api_key)).into_response(),
         Err(e) => {
@@ -90,6 +94,7 @@ pub async fn update_api_key(
         payload.expires_at,
         payload.spending_limit,
         payload.limit_unit,
+        payload.quota_window,
         payload.duration_days,
         payload.bound_credential_ids,
     ) {
@@ -173,8 +178,13 @@ pub async fn get_key_usage_range(
                 let error = AdminErrorResponse::invalid_request("start/end must be YYYY-MM-DD");
                 return (StatusCode::BAD_REQUEST, Json(error)).into_response();
             };
-            if date > chrono::Utc::now().with_timezone(&chrono::FixedOffset::east_opt(8 * 3600).unwrap()).date_naive() {
-                let error = AdminErrorResponse::invalid_request("start/end cannot be in the future");
+            if date
+                > chrono::Utc::now()
+                    .with_timezone(&chrono::FixedOffset::east_opt(8 * 3600).unwrap())
+                    .date_naive()
+            {
+                let error =
+                    AdminErrorResponse::invalid_request("start/end cannot be in the future");
                 return (StatusCode::BAD_REQUEST, Json(error)).into_response();
             }
         }

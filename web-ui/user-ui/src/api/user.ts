@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Harllan He. Licensed under MIT.
 import axios from 'axios'
 import { storage } from '@/lib/storage'
-import type { LoginRequest, LoginResponse, UsageResponse, UsageRecordsPage } from '@/types/api'
+import type { KeyDailyUsage, LoginRequest, LoginResponse, UsageResponse, UsageRecordsPage } from '@/types/api'
 
 const api = axios.create({
   baseURL: '/api/user',
@@ -28,6 +28,12 @@ export async function login(apiKey: string): Promise<LoginResponse> {
 // 获取用量数据
 export async function getUsage(): Promise<UsageResponse> {
   const { data } = await api.get<UsageResponse>('/usage')
+  return data
+}
+
+// 获取逐日用量（CST，日汇总口径，不受明细裁剪影响）
+export async function getDailyUsage(days = 30): Promise<KeyDailyUsage[]> {
+  const { data } = await api.get<KeyDailyUsage[]>('/usage/daily', { params: { days } })
   return data
 }
 
