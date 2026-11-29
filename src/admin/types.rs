@@ -759,11 +759,20 @@ pub struct CreateApiKeyRequest {
     #[serde(default)]
     pub expires_at: Option<chrono::DateTime<chrono::Utc>>,
     /// 额度限制数值 — 按额度模式
-    #[serde(default)]
-    pub spending_limit: Option<f64>,
+    ///
+    /// 区分「字段缺失」与「显式 null」：
+    /// - 缺失（`None`）：不指定额度，允许套用 `monthlyQuotaCredits` 默认策略；
+    /// - `null`（`Some(None)`）：显式不限额度，**不**套用默认策略。
+    ///
+    /// 少了这层区分，管理员在面板里选「不限额度」会被默认月度策略静默改写成 2000。
+    #[serde(default, deserialize_with = "deserialize_optional_f64")]
+    pub spending_limit: Option<Option<f64>>,
     /// 额度计量单位（"usd" | "credits"），不传默认 "usd"
     #[serde(default)]
     pub limit_unit: Option<String>,
+    /// 额度周期（"lifetime" | "monthly"），不传默认 "lifetime"
+    #[serde(default)]
+    pub quota_window: Option<String>,
     /// 有效期天数（懒激活模式）
     #[serde(default)]
     pub duration_days: Option<f64>,
@@ -791,6 +800,9 @@ pub struct UpdateApiKeyRequest {
     /// 额度计量单位（"usd" | "credits"）
     #[serde(default)]
     pub limit_unit: Option<String>,
+    /// 额度周期（"lifetime" | "monthly"）
+    #[serde(default)]
+    pub quota_window: Option<String>,
     /// 有效期天数（懒激活模式）
     #[serde(default, deserialize_with = "deserialize_optional_f64")]
     pub duration_days: Option<Option<f64>>,

@@ -1517,7 +1517,14 @@ mod tests {
         inject_key_record_at(&tracker, 3, Some(5), to_utc(today), 1.0, Some(2.0));
         inject_key_record_at(&tracker, 3, Some(5), to_utc(today), 3.0, None);
         inject_key_record_at(&tracker, 3, Some(5), to_utc(yesterday), 5.0, Some(7.0));
-        inject_key_record_at(&tracker, 3, Some(5), to_utc(today - chrono::Duration::days(9)), 9.0, Some(9.0));
+        inject_key_record_at(
+            &tracker,
+            3,
+            Some(5),
+            to_utc(today - chrono::Duration::days(9)),
+            9.0,
+            Some(9.0),
+        );
 
         let from = yesterday.format("%Y-%m-%d").to_string();
         let to = today.format("%Y-%m-%d").to_string();
@@ -2199,5 +2206,91 @@ mod tests {
         assert_eq!(acct2.len(), 1);
         assert_eq!(acct2[0].model, "claude-sonnet-4.5");
         cleanup_usage_path(&path);
+    }
+}
+
+#[cfg(test)]
+mod monthly_quota_tests {
+    use crate::model::usage::{RecordOptions, UsageTracker};
+
+    fn temp_usage_path(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "kiro2cc_month_quota_{}_{}",
+            name,
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("api_key_usage.json")
+    }
+
+    fn cleanup(path: &std::path::Path) {
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    /// 月度用量只统计当月：跨月后当月累计归零，累计口径不受影响
+    #[tokio::test]
+    async fn month_totals_exclude_other_months() {
+        let path = temp_usage_path("month_window");
+        let tracker = UsageTracker::load(&path).unwrap();
+        tracker.record(
+            1,
+            "claude-opus-5.5".to_string(),
+            0,
+            0,
+            RecordOptions {
+                credits_used: Some(500.0),
+                ..Default::default()
+            },
+        );
+
+        let month = crate::model::usage::cst_current_month();
+        assert!((tracker.get_month_totals(1, &month).credits - 500.0).abs() < 1e-9);
+        // 上个月/下个月都不应计入
+        let other = if month.ends_with("-01") {
+            "1999-12"
+        } else {
+            "1999-01"
+        };
+        assert_eq!(tracker.get_month_totals(1, other).credits, 0.0);
+        // 累计口径保持全历史
+        assert!((tracker.get_total_credits(1) - 500.0).abs() < 1e-9);
+        cleanup(&path);
+    }
+
+    /// 月度额度按 `limit_unit` 选择 credits 或 USD
+    #[tokio::test]
+    async fn month_usage_follows_limit_unit() {
+        let path = temp_usage_path("month_unit");
+        let tracker = UsageTracker::load(&path).unwrap();
+        tracker.record(
+            2,
+            "claude-sonnet-4.6".to_string(),
+            1000,
+            100,
+            RecordOptions {
+                credits_used: Some(7.5),
+                ..Default::default()
+            },
+        );
+        let month = crate::model::usage::cst_current_month();
+        assert!((tracker.get_month_usage(2, &month, "credits") - 7.5).abs() < 1e-9);
+        let usd = tracker.get_month_usage(2, &month, "usd");
+        assert!((usd - tracker.get_month_totals(2, &month).cost).abs() < 1e-12);
+        // Key 之间互相隔离
+        assert_eq!(tracker.get_month_usage(3, &month, "credits"), 0.0);
+        cleanup(&path);
+    }
+
+    /// 空月份串不 panic，返回零值（防御非法入参）
+    #[tokio::test]
+    async fn empty_month_returns_zero() {
+        let path = temp_usage_path("month_empty");
+        let tracker = UsageTracker::load(&path).unwrap();
+        let totals = tracker.get_month_totals(1, "");
+        assert_eq!(totals.credits, 0.0);
+        assert_eq!(totals.requests, 0);
+        cleanup(&path);
     }
 }

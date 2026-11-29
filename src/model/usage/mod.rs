@@ -21,6 +21,8 @@ use tokio::sync::mpsc;
 
 use aggregate::{DailyStore, DayTotals};
 
+pub use aggregate::cst_current_month;
+
 /// 单条用量记录
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -135,6 +137,22 @@ pub struct UsageSummary {
     pub total_credits_saved: f64,
     /// 按模型分组的用量
     pub by_model: Vec<ModelUsage>,
+}
+
+/// 单个 API Key 在一个 CST 自然月内的用量汇总（月度额度判定与展示共用）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MonthTotals {
+    /// CST 自然月，`YYYY-MM`
+    pub month: String,
+    pub requests: u64,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub cache_read_tokens: i64,
+    pub cost: f64,
+    /// 真实 credits 优先，缺失按 `estimated_cost * k_ref` 回退
+    pub credits: f64,
+    pub credits_saved: f64,
 }
 
 /// 按模型分组的用量
@@ -631,6 +649,42 @@ impl UsageTracker {
             .iter_key(api_key_id)
             .map(|(_, t)| t.credits)
             .sum()
+    }
+
+    /// 指定 API Key 在 `month`（CST 自然月，`YYYY-MM`）内的累计用量
+    ///
+    /// 月度额度（`quota_window = monthly`）的判定口径：只统计当月，跨月自动归零。
+    /// 读日汇总而非明细，历史日期不会因明细裁剪而回落。
+    pub fn get_month_totals(&self, api_key_id: u32, month: &str) -> MonthTotals {
+        let mut total = DayTotals::default();
+        if !month.is_empty() {
+            for (_, t) in self.daily.read().iter_key_month(api_key_id, month) {
+                total.merge(t);
+            }
+        }
+        MonthTotals {
+            month: month.to_string(),
+            requests: total.requests,
+            input_tokens: total.input_tokens as i64,
+            output_tokens: total.output_tokens as i64,
+            cache_read_tokens: total.cache_read_tokens as i64,
+            cost: total.cost,
+            credits: total.credits,
+            credits_saved: total.credits_saved,
+        }
+    }
+
+    /// 当月（CST）内指定 API Key 的 credits / 费用累计，按 `limit_unit` 二选一
+    ///
+    /// 与 `get_total_credits` / `get_total_cost` 同口径，只是把区间收紧到当月；
+    /// 额度检查与用户端展示共用这一处，避免两边算出口径差。
+    pub fn get_month_usage(&self, api_key_id: u32, month: &str, unit: &str) -> f64 {
+        let totals = self.get_month_totals(api_key_id, month);
+        if unit.eq_ignore_ascii_case("credits") {
+            totals.credits
+        } else {
+            totals.cost
+        }
     }
 }
 
