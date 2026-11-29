@@ -56,6 +56,8 @@ export interface ApiKeyRowProps {
   /** >0 且 ≤7 天时给出剩余天数，触发到期警示徽章 */
   expiringInDays: number | null
   usage?: UsageSummary
+  /** 月度额度 Key 的当月用量（credits/USD 由 limitUnit 决定）；lifetime Key 传 undefined */
+  monthUsage?: { credits: number; cost: number }
   rpm: number
   bound: { label: string; balance: string | null }[]
   selected: boolean
@@ -82,6 +84,7 @@ export function ApiKeyRow({
   statusTitle,
   expiringInDays,
   usage,
+  monthUsage,
   rpm,
   bound,
   selected,
@@ -102,7 +105,15 @@ export function ApiKeyRow({
   const visual = STATUS_VISUAL[status]
   const dimmed = status === 'disabled' || status === 'expired'
   const requests = usage?.totalRequests ?? 0
-  const used = apiKey.limitUnit === 'credits' ? usage?.totalCredits ?? 0 : usage?.totalCost ?? 0
+  const isMonthly = apiKey.quotaWindow === 'monthly'
+  // 月度额度比的是「当月」，累计额度比的是「历史累计」——两者不能共用同一个 used
+  const used = isMonthly
+    ? apiKey.limitUnit === 'credits'
+      ? monthUsage?.credits ?? 0
+      : monthUsage?.cost ?? 0
+    : apiKey.limitUnit === 'credits'
+      ? usage?.totalCredits ?? 0
+      : usage?.totalCost ?? 0
   const percent = apiKey.spendingLimit && apiKey.spendingLimit > 0 ? (used / apiKey.spendingLimit) * 100 : 0
   const remainingPct = Math.min(100, Math.max(0, 100 - percent))
   const tone = quotaTone(percent)
@@ -194,8 +205,9 @@ export function ApiKeyRow({
         )}
       </td>
 
-      {/* 消费上限（原「日配额」降级）：无上限时副行给出累计消费，保证费用信息不丢 */}
-      <td className={CELL}>
+      {/* 消费上限（原「日配额」降级）：无上限时副行给出累计消费，保证费用信息不丢；
+          月度额度显示当月占用并提示 1 号重置 */}
+      <td className={CELL} title={isMonthly ? `${t('apiKeys.quotaMonthLabel')} · ${t('apiKeys.quotaResetsOnFirst')}` : undefined}>
         {apiKey.spendingLimit == null ? (
           <div className="flex flex-col gap-[3px]">
             <span className="text-[11.5px] text-ink-3">{t('apiKeys.limitNone')}</span>
@@ -212,11 +224,12 @@ export function ApiKeyRow({
                 {apiKey.limitUnit === 'credits'
                   ? <>
                     <b className="font-semibold text-ink">{used.toFixed(2)}</b> / {apiKey.spendingLimit.toFixed(2)}
-                    <span className="text-ink-3"> cr</span>
+                    <span className="text-ink-3"> cr{isMonthly ? t('apiKeys.quotaMonthlySuffix') : ''}</span>
                   </>
                   : <>
                     <span className="text-ink-3">$</span>
                     <b className="font-semibold text-ink">{used.toFixed(2)}</b> / {apiKey.spendingLimit.toFixed(2)}
+                    {isMonthly && <span className="text-ink-3">{t('apiKeys.quotaMonthlySuffix')}</span>}
                   </>}
               </span>
               <span className={`font-semibold ${tone.text}`}>{Math.round(percent)}%</span>

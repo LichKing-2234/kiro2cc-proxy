@@ -209,6 +209,8 @@ export interface ApiKeyItem {
   expiresAt: string | null
   spendingLimit: number | null
   limitUnit: 'usd' | 'credits'
+  /** 额度周期：lifetime（累计，旧行为）| monthly（CST 自然月） */
+  quotaWindow: 'lifetime' | 'monthly'
   durationDays: number | null
   activatedAt: string | null
   boundCredentialIds?: number[]
@@ -219,6 +221,8 @@ export interface CreateApiKeyRequest {
   expiresAt?: string | null
   spendingLimit?: number | null
   limitUnit?: 'usd' | 'credits'
+  /** 不传 = lifetime；配置了 monthlyQuotaCredits 时，sub2api-* Key 会自动套用 */
+  quotaWindow?: 'lifetime' | 'monthly'
   durationDays?: number | null
   boundCredentialIds?: number[] | null
 }
@@ -229,6 +233,7 @@ export interface UpdateApiKeyRequest {
   expiresAt?: string | null
   spendingLimit?: number | null
   limitUnit?: 'usd' | 'credits'
+  quotaWindow?: 'lifetime' | 'monthly'
   durationDays?: number | null
   boundCredentialIds?: number[] | null
 }
@@ -246,6 +251,43 @@ export interface UsageSummary {
 }
 
 export interface ModelUsage {
+  model: string
+  requests: number
+  inputTokens: number
+  outputTokens: number
+  cost: number
+  credits: number
+  creditsSaved: number
+}
+
+/** 单个 Key 的区间用量（日汇总口径） */
+export interface KeyRangeSummary {
+  apiKeyId: number
+  fromDate: string
+  toDate: string
+  totalRequests: number
+  totalInputTokens: number
+  totalOutputTokens: number
+  totalCacheReadTokens: number
+  totalCost: number
+  totalCredits: number
+  totalCreditsSaved: number
+  /** 按 CST 日期升序的每日用量（只含有记录的日期） */
+  byDay: KeyRangeDay[]
+  byModel: KeyRangeModel[]
+}
+
+export interface KeyRangeDay {
+  date: string
+  requests: number
+  inputTokens: number
+  outputTokens: number
+  cost: number
+  credits: number
+  creditsSaved: number
+}
+
+export interface KeyRangeModel {
   model: string
   requests: number
   inputTokens: number

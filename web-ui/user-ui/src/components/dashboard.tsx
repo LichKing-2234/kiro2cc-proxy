@@ -86,7 +86,15 @@ export function Dashboard({ onLogout }: DashboardProps) {
   }
 
   const isCredits = data?.limitUnit === 'credits'
-  const usedAmount = isCredits ? data?.totalCredits ?? 0 : data?.totalCost ?? 0
+  // 月度额度比的是「当月」，累计额度比的是「历史累计」：两者不能用同一个 used
+  const isMonthly = data?.quotaWindow === 'monthly'
+  const usedAmount = isMonthly
+    ? isCredits
+      ? data?.monthCredits ?? 0
+      : data?.monthCost ?? 0
+    : isCredits
+      ? data?.totalCredits ?? 0
+      : data?.totalCost ?? 0
 
   const getStatusBadge = () => {
     if (!data) return null
@@ -218,6 +226,7 @@ export function Dashboard({ onLogout }: DashboardProps) {
                     <div className="text-right">
                       <div className="text-[11px] font-medium text-ink-3">
                         额度使用{isCredits ? '（credits）' : ''}
+                        {isMonthly ? ' · 本月' : ''}
                       </div>
                       <div className="mt-0.5 flex items-center justify-end gap-2 font-mono text-[13px] font-semibold tabular-nums text-ink">
                         <span>
@@ -239,6 +248,12 @@ export function Dashboard({ onLogout }: DashboardProps) {
               {data.spendingLimit && spendingPercent !== null && (
                 <div className="bg-[color-mix(in_srgb,var(--surface-2)_35%,transparent)] px-5 py-3">
                   <Progress value={spendingPercent} className="h-2" />
+                  {isMonthly && (
+                    <p className="mt-2 text-[11px] text-ink-3">
+                      当月额度按 CST 自然月计算，每月 1 日自动重置；本月已用{' '}
+                      {formatLimitAmount(usedAmount)} / {formatLimitAmount(data.spendingLimit)}。
+                    </p>
+                  )}
                 </div>
               )}
             </section>

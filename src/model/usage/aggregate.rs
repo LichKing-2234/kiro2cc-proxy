@@ -100,6 +100,15 @@ pub(crate) fn cst_date_of(t: &DateTime<Utc>) -> String {
     t.with_timezone(&cst).format("%Y-%m-%d").to_string()
 }
 
+/// 当前 CST（UTC+8）自然月的 `YYYY-MM` 前缀
+///
+/// 月度额度按 CST 归属日切分：与日汇总的 `date` 字段同源，跨月第一天 00:00（CST）
+/// 起计数归零，不做「按开通日滚动 30 天」的近似。
+pub fn cst_current_month() -> String {
+    let cst = FixedOffset::east_opt(8 * 3600).unwrap();
+    Utc::now().with_timezone(&cst).format("%Y-%m").to_string()
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct DailyStore {
     map: BTreeMap<DailyKey, DayTotals>,
@@ -148,6 +157,31 @@ impl DailyStore {
         self.map
             .range(start..)
             .take_while(move |(k, _)| k.api_key_id == api_key_id)
+    }
+
+    /// 单个 API Key 在 `YYYY-MM` 自然月（CST 归属日）内的聚合行
+    ///
+    /// 日期字符串前缀即月份，字典序与时间序一致，因此可直接按前缀区间裁剪。
+    pub fn iter_key_month<'a>(
+        &'a self,
+        api_key_id: u32,
+        month: &'a str,
+    ) -> impl Iterator<Item = (&'a DailyKey, &'a DayTotals)> + 'a {
+        let start = DailyKey {
+            api_key_id,
+            date: month.to_string(),
+            credential_id: None,
+            model: String::new(),
+        };
+        let end = DailyKey {
+            api_key_id,
+            date: format!("{month}\u{7f}"),
+            credential_id: None,
+            model: String::new(),
+        };
+        self.map
+            .range(start..end)
+            .take_while(move |(k, _)| k.api_key_id == api_key_id && k.date.starts_with(month))
     }
 
     /// 聚合中出现过的最大 API Key ID
