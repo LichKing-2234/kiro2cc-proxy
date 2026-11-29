@@ -32,6 +32,7 @@ pub struct UserContext {
     pub key_name: String,
     pub spending_limit: Option<f64>,
     pub limit_unit: String,
+    pub quota_window: String,
 }
 
 /// 错误响应
@@ -65,6 +66,7 @@ pub async fn user_auth_middleware(
             name,
             spending_limit,
             limit_unit,
+            quota_window,
             ..
         } => {
             request.extensions_mut().insert(UserContext {
@@ -72,6 +74,7 @@ pub async fn user_auth_middleware(
                 key_name: name,
                 spending_limit,
                 limit_unit,
+                quota_window,
             });
             next.run(request).await
         }

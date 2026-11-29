@@ -9,6 +9,7 @@ import { PageHead } from '@/components/page-head'
 import { STATUS_VISUAL, TAG_BASE, type KeyStatus } from '@/components/api-key-row'
 import { CELL, PANEL, PANEL_FOOT, PANEL_TITLE, Pager, ROW_HOVER, TH_BASE, TableScroll } from '@/components/table-kit'
 import { UsageLogTable, fallbackCredits, formatCost, getModelColor } from '@/components/usage-log-table'
+import { KeyUsageRangePanel } from '@/components/key-usage-range-panel'
 import { useApiKeys, useAllUsage, useKeyUsageRecords } from '@/hooks/use-credentials'
 import { useIpGeo } from '@/hooks/use-ip-geo'
 import { extractErrorMessage } from '@/lib/utils'
@@ -192,6 +193,13 @@ export function ApiKeyDetailPage({ keyId, onBack }: ApiKeyDetailPageProps) {
           </section>
         </div>
       )}
+
+      {/* 按时间查看用量：日汇总口径，不受明细裁剪影响 */}
+      <KeyUsageRangePanel
+        keyId={keyId}
+        monthlyQuota={apiKey?.quotaWindow === 'monthly' ? (apiKey.spendingLimit ?? null) : null}
+        limitUnit={apiKey?.limitUnit ?? 'usd'}
+      />
 
       {/* 请求日志（.panel + .tscroll + .panel-foot） */}
       <div className="mt-[15px] flex min-h-0 flex-1 flex-col">

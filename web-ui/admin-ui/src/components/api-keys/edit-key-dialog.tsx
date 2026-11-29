@@ -44,6 +44,8 @@ interface EditKeyDialogProps {
   setEditSpendingLimit: (v: number) => void
   editLimitUnit: 'usd' | 'credits'
   setEditLimitUnit: (v: 'usd' | 'credits') => void
+  editQuotaWindow: 'lifetime' | 'monthly'
+  setEditQuotaWindow: (v: 'lifetime' | 'monthly') => void
   credentials: CredentialStatusItem[] | undefined
   credentialBalanceMap: Map<number, BalanceResponse>
   editCredDropdownRef: React.RefObject<HTMLDivElement>
@@ -76,6 +78,8 @@ export function EditKeyDialog({
   setEditSpendingLimit,
   editLimitUnit,
   setEditLimitUnit,
+  editQuotaWindow,
+  setEditQuotaWindow,
   credentials,
   credentialBalanceMap,
   editCredDropdownRef,
@@ -217,9 +221,30 @@ export function EditKeyDialog({
                   className="w-32"
                 />
               </div>
+              <label className="text-sm font-medium mt-3 block">{t('apiKeys.quotaWindowLabel')}</label>
+              <div className="flex gap-2 mt-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={editQuotaWindow === 'lifetime' ? 'default' : 'outline'}
+                  onClick={() => setEditQuotaWindow('lifetime')}
+                >
+                  {t('apiKeys.quotaWindowLifetime')}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={editQuotaWindow === 'monthly' ? 'default' : 'outline'}
+                  onClick={() => setEditQuotaWindow('monthly')}
+                >
+                  {t('apiKeys.quotaWindowMonthly')}
+                </Button>
+              </div>
               <div className="text-xs text-muted-foreground mt-2">
                 <DollarSign className="h-3 w-3 inline mr-1" />
-                {t('apiKeys.quotaAutoStopHint', { amount: editLimitUnit === 'credits' ? `${editSpendingLimit} credits` : `$${editSpendingLimit}` })}
+                {editQuotaWindow === 'monthly'
+                  ? t('apiKeys.quotaMonthlyHint', { amount: editLimitUnit === 'credits' ? `${editSpendingLimit} credits` : `$${editSpendingLimit}` })
+                  : t('apiKeys.quotaAutoStopHint', { amount: editLimitUnit === 'credits' ? `${editSpendingLimit} credits` : `$${editSpendingLimit}` })}
               </div>
             </div>
           )}

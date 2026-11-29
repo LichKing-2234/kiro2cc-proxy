@@ -40,6 +40,8 @@ interface CreateKeyDialogProps {
   setNewSpendingLimit: (v: number) => void
   newLimitUnit: 'usd' | 'credits'
   setNewLimitUnit: (v: 'usd' | 'credits') => void
+  newQuotaWindow: 'lifetime' | 'monthly'
+  setNewQuotaWindow: (v: 'lifetime' | 'monthly') => void
   newUnlimited: boolean
   setNewUnlimited: (v: boolean) => void
   newBoundCredentialIds: number[]
@@ -72,6 +74,8 @@ export function CreateKeyDialog({
   setNewSpendingLimit,
   newLimitUnit,
   setNewLimitUnit,
+  newQuotaWindow,
+  setNewQuotaWindow,
   newUnlimited,
   setNewUnlimited,
   newBoundCredentialIds,
@@ -225,11 +229,38 @@ export function CreateKeyDialog({
                   />
                 </div>
               )}
+              {!newUnlimited && (
+                <>
+                  <label className="text-sm font-medium mt-3 block">{t('apiKeys.quotaWindowLabel')}</label>
+                  <div className="flex gap-2 mt-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={newQuotaWindow === 'lifetime' ? 'default' : 'outline'}
+                      onClick={() => setNewQuotaWindow('lifetime')}
+                    >
+                      {t('apiKeys.quotaWindowLifetime')}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={newQuotaWindow === 'monthly' ? 'default' : 'outline'}
+                      onClick={() => setNewQuotaWindow('monthly')}
+                    >
+                      {t('apiKeys.quotaWindowMonthly')}
+                    </Button>
+                  </div>
+                </>
+              )}
               <div className="text-xs text-muted-foreground mt-2">
                 <DollarSign className="h-3 w-3 inline mr-1" />
                 {newUnlimited
                   ? t('apiKeys.unlimitedQuotaHint')
-                  : t('apiKeys.quotaAutoStopHint', { amount: newLimitUnit === 'credits' ? `${newSpendingLimit} credits` : `$${newSpendingLimit}` })}
+                  : newQuotaWindow === 'monthly'
+                    ? t('apiKeys.quotaMonthlyHint', {
+                        amount: newLimitUnit === 'credits' ? `${newSpendingLimit} credits` : `$${newSpendingLimit}`,
+                      })
+                    : t('apiKeys.quotaAutoStopHint', { amount: newLimitUnit === 'credits' ? `${newSpendingLimit} credits` : `$${newSpendingLimit}` })}
               </div>
             </div>
           )}

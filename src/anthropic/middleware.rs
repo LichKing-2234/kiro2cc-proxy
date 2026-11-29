@@ -15,6 +15,7 @@ use parking_lot::RwLock;
 use crate::common::auth;
 use crate::kiro::provider::KiroProvider;
 use crate::model::api_key::{ApiKeyAuthResult, ApiKeyManager};
+use crate::model::quota;
 use crate::model::rpm::RpmTracker;
 use crate::model::usage::UsageTracker;
 
@@ -173,6 +174,7 @@ pub async fn auth_middleware(
                 name,
                 spending_limit,
                 limit_unit,
+                quota_window,
                 bound_credential_ids,
             } => {
                 // 懒激活：首次使用时激活 key
@@ -180,37 +182,29 @@ pub async fn auth_middleware(
                     tracing::warn!(api_key_id = id, error = %e, "激活 API Key 失败");
                 }
 
-                // 额度检查：limit_unit = "credits" 按真实 credits 累计计量，否则按美元估算计量
-                if let (Some(limit), Some(tracker)) = (spending_limit, &state.usage_tracker) {
-                    let is_credits = limit_unit.eq_ignore_ascii_case("credits");
-                    let used = if is_credits {
-                        tracker.get_total_credits(id)
-                    } else {
-                        tracker.get_total_cost(id)
-                    };
-                    if used >= limit {
-                        tracing::warn!(
-                            api_key_id = id,
-                            api_key_name = %name,
-                            used = used,
-                            spending_limit = limit,
-                            limit_unit = %limit_unit,
-                            "API Key 额度已用尽"
-                        );
-                        let message = if is_credits {
-                            format!(
-                                "API key spending limit exceeded. Used: {:.2} credits, Limit: {:.2} credits",
-                                used, limit
-                            )
-                        } else {
-                            format!(
-                                "API key spending limit exceeded. Used: ${:.2}, Limit: ${:.2}",
-                                used, limit
-                            )
-                        };
-                        let error = ErrorResponse::new("forbidden", message);
-                        return (StatusCode::FORBIDDEN, Json(error)).into_response();
-                    }
+                // 额度检查：口径统一在 model::quota（credits/USD × 累计/自然月）
+                if let Some(snapshot) = spending_limit.and_then(|limit| {
+                    quota::quota_usage(
+                        state.usage_tracker.as_deref(),
+                        id,
+                        limit,
+                        &limit_unit,
+                        &quota_window,
+                    )
+                }) && snapshot.exceeded()
+                {
+                    tracing::warn!(
+                        api_key_id = id,
+                        api_key_name = %name,
+                        used = snapshot.used,
+                        spending_limit = snapshot.limit,
+                        limit_unit = %limit_unit,
+                        quota_window = %quota_window,
+                        month = %snapshot.month,
+                        "API Key 额度已用尽"
+                    );
+                    let error = ErrorResponse::new("forbidden", snapshot.message());
+                    return (StatusCode::FORBIDDEN, Json(error)).into_response();
                 }
 
                 tracing::debug!(api_key_id = id, api_key_name = %name, "子 API Key 认证通过");

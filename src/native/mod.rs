@@ -74,6 +74,7 @@ use serde_json::json;
 use crate::common::auth;
 use crate::kiro::provider::KiroProvider;
 use crate::model::api_key::{ApiKeyAuthResult, ApiKeyManager};
+use crate::model::quota;
 use crate::model::usage::UsageTracker;
 
 use control_plane::ControlOp;
@@ -128,7 +129,7 @@ impl NativeAuthError {
 ///
 /// 语义与 `anthropic::middleware::auth_middleware` 保持一致：
 /// - 支持 `Authorization: Bearer <key>` 与 `x-api-key: <key>`；
-/// - 校验启用/过期/额度（spending_limit，credits 或 USD）；
+/// - 校验启用/过期/额度（spending_limit × limit_unit × quota_window，见 `model::quota`）；
 /// - 懒激活（activate_key）；
 /// - 返回 key 绑定的账号列表（bound_credential_ids），供 provider 限定账号池。
 ///
@@ -156,42 +157,31 @@ pub(crate) fn authenticate_native_api_key(
             name,
             spending_limit,
             limit_unit,
+            quota_window,
             bound_credential_ids,
         } => {
             if let Err(err) = manager.activate_key(id) {
                 tracing::warn!(api_key_id = id, error = %err, "激活 API Key 失败");
             }
-            if let (Some(limit), Some(tracker)) = (spending_limit, usage_tracker) {
-                let is_credits = limit_unit.eq_ignore_ascii_case("credits");
-                let used = if is_credits {
-                    tracker.get_total_credits(id)
-                } else {
-                    tracker.get_total_cost(id)
-                };
-                if used >= limit {
-                    tracing::warn!(
-                        api_key_id = id,
-                        api_key_name = %name,
-                        used,
-                        spending_limit = limit,
-                        limit_unit = %limit_unit,
-                        "native API Key 额度已用尽"
-                    );
-                    let message = if is_credits {
-                        format!(
-                            "API key spending limit exceeded. Used: {used:.2} credits, Limit: {limit:.2} credits"
-                        )
-                    } else {
-                        format!(
-                            "API key spending limit exceeded. Used: ${used:.2}, Limit: ${limit:.2}"
-                        )
-                    };
-                    return NativeAuthOutcome::Rejected(NativeAuthError {
-                        status: StatusCode::FORBIDDEN,
-                        error_type: "ForbiddenException",
-                        message,
-                    });
-                }
+            if let Some(snapshot) = spending_limit.and_then(|limit| {
+                quota::quota_usage(usage_tracker, id, limit, &limit_unit, &quota_window)
+            }) && snapshot.exceeded()
+            {
+                tracing::warn!(
+                    api_key_id = id,
+                    api_key_name = %name,
+                    used = snapshot.used,
+                    spending_limit = snapshot.limit,
+                    limit_unit = %limit_unit,
+                    quota_window = %quota_window,
+                    month = %snapshot.month,
+                    "native API Key 额度已用尽"
+                );
+                return NativeAuthOutcome::Rejected(NativeAuthError {
+                    status: StatusCode::FORBIDDEN,
+                    error_type: "ForbiddenException",
+                    message: snapshot.message(),
+                });
             }
             tracing::debug!(
                 api_key_id = id,
@@ -695,7 +685,9 @@ mod tests {
                 None,
                 Some("usd".to_string()),
                 None,
+                None,
                 bound,
+                true,
             )
             .unwrap()
     }
@@ -769,6 +761,8 @@ mod tests {
                 Some("usd".to_string()),
                 None,
                 None,
+                None,
+                true,
             )
             .unwrap();
         let outcome =
@@ -787,7 +781,17 @@ mod tests {
         let (manager, _dir) = temp_manager();
         let api_key = create_key(&manager, None);
         manager
-            .update(api_key.id, None, Some(false), None, None, None, None, None)
+            .update(
+                api_key.id,
+                None,
+                Some(false),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
             .unwrap();
         let outcome =
             authenticate_native_api_key(Some(&manager), None, &bearer_headers(&api_key.key));
@@ -811,6 +815,8 @@ mod tests {
                 Some("credits".to_string()),
                 None,
                 None,
+                None,
+                true,
             )
             .unwrap();
         let tracker = UsageTracker::load(dir.join("api_key_usage.json")).unwrap();
@@ -835,6 +841,95 @@ mod tests {
                 assert_eq!(error.status, StatusCode::FORBIDDEN);
                 assert!(error.message.contains("spending limit"));
                 assert!(error.message.contains("credits"));
+            }
+            other => panic!("expected rejection, got {other:?}"),
+        }
+    }
+
+    /// 月度额度：当月超限拒绝，且错误文案带上月份与「1 号重置」提示
+    #[tokio::test]
+    async fn monthly_quota_is_enforced_and_mentions_reset_window() {
+        let (manager, dir) = temp_manager();
+        let api_key = manager
+            .create(
+                "sub2api-1-alice".to_string(),
+                None,
+                Some(1.0),
+                Some("credits".to_string()),
+                Some("monthly".to_string()),
+                None,
+                None,
+                true,
+            )
+            .unwrap();
+        let tracker = UsageTracker::load(dir.join("api_key_usage.json")).unwrap();
+        tracker.record(
+            api_key.id,
+            "claude-opus-5.5".to_string(),
+            0,
+            0,
+            crate::model::usage::RecordOptions {
+                credits_used: Some(2.0),
+                ..Default::default()
+            },
+        );
+
+        let outcome = authenticate_native_api_key(
+            Some(&manager),
+            Some(&tracker),
+            &bearer_headers(&api_key.key),
+        );
+        match outcome {
+            NativeAuthOutcome::Rejected(error) => {
+                assert_eq!(error.status, StatusCode::FORBIDDEN);
+                assert!(error.message.contains("credits"));
+                assert!(error.message.contains("monthly quota"));
+                assert!(
+                    error
+                        .message
+                        .contains(&crate::model::usage::cst_current_month())
+                );
+            }
+            other => panic!("expected rejection, got {other:?}"),
+        }
+    }
+
+    /// 累计额度（lifetime）保持旧文案，不出现月度措辞
+    #[tokio::test]
+    async fn lifetime_quota_message_has_no_month_window() {
+        let (manager, dir) = temp_manager();
+        let api_key = manager
+            .create(
+                "claude".to_string(),
+                None,
+                Some(1.0),
+                Some("credits".to_string()),
+                None,
+                None,
+                None,
+                true,
+            )
+            .unwrap();
+        let tracker = UsageTracker::load(dir.join("api_key_usage.json")).unwrap();
+        tracker.record(
+            api_key.id,
+            "claude-opus-5.5".to_string(),
+            0,
+            0,
+            crate::model::usage::RecordOptions {
+                credits_used: Some(5.0),
+                ..Default::default()
+            },
+        );
+        let outcome = authenticate_native_api_key(
+            Some(&manager),
+            Some(&tracker),
+            &bearer_headers(&api_key.key),
+        );
+        match outcome {
+            NativeAuthOutcome::Rejected(error) => {
+                assert!(error.message.contains("spending limit"));
+                assert!(!error.message.contains("monthly quota"));
             }
             other => panic!("expected rejection, got {other:?}"),
         }
