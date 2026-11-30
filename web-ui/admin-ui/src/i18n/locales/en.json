@@ -224,7 +224,7 @@
     "toastDeleteFailed": "Delete failed: {{message}}",
     "todayCredits": "Today's Credits",
     "todayRequestsCount": "{{count}} requests today",
-    "groupByModel": "Grouped by Model",
+    "groupByModel": "By model",
     "addDialogTitle": "Add Account",
     "addDialogSubtitle": "Choose a sign-in method and enter your Kiro credential",
     "editDialogTitle": "Edit Account #{{id}}",
@@ -400,7 +400,10 @@
     "importDropOverlay": "Drop the files to import",
     "importSelectFile": "Choose local files (multiple allowed)",
     "importFilesMerged": "Merged {{files}} file(s), {{count}} account(s) in total",
-    "importFilesSkipped": "{{count}} file(s) skipped (not JSON, over 2MB, or unreadable): {{names}}"
+    "importFilesSkipped": "{{count}} file(s) skipped (not JSON, over 2MB, or unreadable): {{names}}",
+    "groupTitle": "Usage breakdown",
+    "groupByKey": "By API key",
+    "groupColName": "Group"
   },
   "apiKeys": {
     "pageSubtitle": "Manage access credentials, quota and rate limits",

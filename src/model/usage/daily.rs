@@ -35,6 +35,25 @@ impl UsageFilter {
     }
 }
 
+/// 按 API Key 分组的用量（`GET /api/admin/usage/by-key`）
+///
+/// 与 `ModelUsage` 同口径（读日汇总，不受明细裁剪影响），多一个 `apiKeyId`
+/// 与展示名 `label`。上游的 `by-model` 支持「按某个 Key 过滤后看模型分布」，
+/// 这里补的是另一个方向：同一区间内「每个 Key 各自用了多少」。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyUsage {
+    pub api_key_id: u32,
+    /// 展示名（Key 名称，缺失时为 `#<id>`）
+    pub label: String,
+    pub requests: u64,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub cost: f64,
+    pub credits: f64,
+    pub credits_saved: f64,
+}
+
 /// 按日期汇总的用量
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -395,6 +414,52 @@ impl UsageTracker {
             b.credits
                 .total_cmp(&a.credits)
                 .then_with(|| a.model.cmp(&b.model))
+        });
+        result
+    }
+
+    /// 按 API Key 分组的区间用量（日汇总口径，不受明细裁剪影响）
+    ///
+    /// 与 `get_model_summaries_filtered` 共用同一份日汇总与同一套 `UsageFilter`
+    /// 语义：`range` 为 None 表示不限日期，过滤条件同时作用于 Key 与账号维度。
+    /// 结果按 credits 降序，`key_labels` 缺失时退化为 `#<id>`（不丢行）。
+    pub fn get_key_summaries_filtered(
+        &self,
+        range: Option<(&str, &str)>,
+        filter: UsageFilter,
+        key_labels: &std::collections::HashMap<u32, String>,
+    ) -> Vec<KeyUsage> {
+        use std::collections::BTreeMap;
+        let mut map: BTreeMap<u32, DayTotals> = BTreeMap::new();
+        for (k, t) in self.daily.read().iter() {
+            if !filter.matches_daily_key(k) {
+                continue;
+            }
+            if range.is_some_and(|(from, to)| k.date.as_str() < from || k.date.as_str() > to) {
+                continue;
+            }
+            map.entry(k.api_key_id).or_default().merge(t);
+        }
+        let mut result: Vec<KeyUsage> = map
+            .into_iter()
+            .map(|(id, t)| KeyUsage {
+                api_key_id: id,
+                label: key_labels
+                    .get(&id)
+                    .cloned()
+                    .unwrap_or_else(|| format!("#{id}")),
+                requests: t.requests,
+                input_tokens: t.input_tokens as i64,
+                output_tokens: t.output_tokens as i64,
+                cost: t.cost,
+                credits: t.credits,
+                credits_saved: t.credits_saved,
+            })
+            .collect();
+        result.sort_by(|a, b| {
+            b.credits
+                .total_cmp(&a.credits)
+                .then_with(|| a.api_key_id.cmp(&b.api_key_id))
         });
         result
     }
