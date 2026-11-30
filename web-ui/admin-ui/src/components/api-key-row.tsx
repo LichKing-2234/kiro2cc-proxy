@@ -7,6 +7,7 @@ import {
   Globe,
   KeyRound,
   Link2,
+  CalendarRange,
   MoreHorizontal,
   Pencil,
   Power,
@@ -224,16 +225,25 @@ export function ApiKeyRow({
                 {apiKey.limitUnit === 'credits'
                   ? <>
                     <b className="font-semibold text-ink">{used.toFixed(2)}</b> / {apiKey.spendingLimit.toFixed(2)}
-                    <span className="text-ink-3"> cr{isMonthly ? t('apiKeys.quotaMonthlySuffix') : ''}</span>
+                    <span className="text-ink-3"> cr</span>
                   </>
                   : <>
                     <span className="text-ink-3">$</span>
                     <b className="font-semibold text-ink">{used.toFixed(2)}</b> / {apiKey.spendingLimit.toFixed(2)}
-                    {isMonthly && <span className="text-ink-3">{t('apiKeys.quotaMonthlySuffix')}</span>}
                   </>}
               </span>
               <span className={`font-semibold ${tone.text}`}>{Math.round(percent)}%</span>
             </div>
+            {/* 周期标签独立成行：挂在数字尾部时太容易被读成单位的一部分（「cr / 月」）而漏看 */}
+            {isMonthly && (
+              <span
+                className="inline-flex w-fit items-center gap-[3px] rounded-[4px] bg-brand-soft px-[5px] py-px text-[10px] font-semibold leading-[14px] text-brand"
+                title={t('apiKeys.quotaMonthlyHintShort')}
+              >
+                <CalendarRange className="size-[9px]" strokeWidth={2} aria-hidden="true" />
+                {t('apiKeys.quotaMonthlyBadge')}
+              </span>
+            )}
             <span className="flex h-[5px] overflow-hidden rounded-full bg-track">
               <span
                 className="block h-full rounded-full transition-all duration-300"
