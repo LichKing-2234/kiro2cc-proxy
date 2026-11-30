@@ -428,18 +428,31 @@ export function ApiKeysPanel({ onViewDetail }: ApiKeysPanelProps) {
     ? new Date(earliestCreated).toLocaleDateString(localeTag(), { month: '2-digit', day: '2-digit' })
     : null
 
-  // 配额占用最高：按 limitUnit 分流计量口径（credits 比 totalCredits，usd 比 totalCost）
-  const topQuota = allKeys.reduce<{ name: string; used: number; limit: number; unit: 'usd' | 'credits'; percent: number } | null>(
-    (top, k) => {
-      if (k.spendingLimit == null || k.spendingLimit <= 0) return top
+  // 配额占用最高：按 limitUnit 分流计量口径（credits 比 totalCredits，usd 比 totalCost）。
+  // 月度 Key 必须比「当月」用量——拿累计值除月额度会在跨月后持续虚高并永久显示超限。
+  const topQuota = allKeys.reduce<{
+    name: string
+    used: number
+    limit: number
+    unit: 'usd' | 'credits'
+    percent: number
+    monthly: boolean
+  } | null>((top, k) => {
+    if (k.spendingLimit == null || k.spendingLimit <= 0) return top
+    const monthly = k.quotaWindow === 'monthly'
+    let used: number
+    if (monthly) {
+      const m = monthUsageOf(k.id)
+      if (m === undefined) return top // 本月区间尚未返回，先跳过而不是按 0 计算
+      used = k.limitUnit === 'credits' ? m.credits : m.cost
+    } else {
       const u = usageMap.get(k.id)
-      const used = k.limitUnit === 'credits' ? u?.totalCredits ?? 0 : u?.totalCost ?? 0
-      const percent = (used / k.spendingLimit) * 100
-      if (top !== null && top.percent >= percent) return top
-      return { name: k.name, used, limit: k.spendingLimit, unit: k.limitUnit, percent }
-    },
-    null
-  )
+      used = k.limitUnit === 'credits' ? u?.totalCredits ?? 0 : u?.totalCost ?? 0
+    }
+    const percent = (used / k.spendingLimit) * 100
+    if (top !== null && top.percent >= percent) return top
+    return { name: k.name, used, limit: k.spendingLimit, unit: k.limitUnit, percent, monthly }
+  }, null)
 
   const statusSegments: SegmentedOption<KeyStatusFilter>[] = [
     { key: 'all', label: t('credentials.filterAll'), count: statusCounts.all },
