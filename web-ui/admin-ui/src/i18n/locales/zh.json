@@ -644,7 +644,15 @@
     "footTotals": "合计 {{credits}} 积分 · {{requests}} 请求",
     "navSummaryButton": "每日统计",
     "summaryPageTitle": "每日统计",
-    "summaryHeadNote": "按自然日聚合的区间用量汇总与趋势"
+    "summaryHeadNote": "按自然日聚合的区间用量汇总与趋势",
+    "groupTitle": "区间用量分组",
+    "groupByModel": "按模型",
+    "groupByKey": "按 API Key",
+    "groupColName": "分组",
+    "groupColShare": "占比",
+    "groupRangeHint": "{{from}} — {{to}} · 日汇总口径，不受明细截断影响",
+    "groupTotal": "合计 {{credits}} cr · {{requests}} 次",
+    "groupEmpty": "该区间暂无用量"
   },
   "logs": {
     "toastLogRefreshed": "已刷新日志",

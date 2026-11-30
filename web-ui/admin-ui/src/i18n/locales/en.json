@@ -644,7 +644,15 @@
     "footTotals": "Total {{credits}} cr · {{requests}} requests",
     "navSummaryButton": "Daily Stats",
     "summaryPageTitle": "Daily Statistics",
-    "summaryHeadNote": "Daily usage totals and trends aggregated by calendar day"
+    "summaryHeadNote": "Daily usage totals and trends aggregated by calendar day",
+    "groupTitle": "Usage breakdown",
+    "groupByModel": "By model",
+    "groupByKey": "By API key",
+    "groupColName": "Group",
+    "groupColShare": "Share",
+    "groupRangeHint": "{{from}} — {{to}} · daily aggregate, unaffected by record trimming",
+    "groupTotal": "Total {{credits}} cr · {{requests}} req",
+    "groupEmpty": "No usage in this range"
   },
   "logs": {
     "toastLogRefreshed": "Logs refreshed",

@@ -40,6 +40,7 @@ import {
   getAuthKeys,
   setAuthKeys,
   getKeyUsageRange,
+  getUsageGroups,
   getKeyUsageRecords,
   getCredentialUsageRecords,
   getCredentialUsageSummary,
@@ -431,6 +432,15 @@ export function useResetKeyUsage() {
 }
 
 // 查询单个 API Key 的分页原始记录
+/** 区间用量分组（按模型 / 按 Key）；折叠状态下不请求 */
+export function useUsageGroups(from: string, to: string, enabled = true) {
+  return useQuery({
+    queryKey: ['usageGroups', from, to],
+    queryFn: () => getUsageGroups(from, to),
+    enabled: enabled && !!from && !!to,
+  })
+}
+
 /** 单个 Key 的区间用量（days 预设或显式 start/end），日汇总口径 */
 export function useKeyUsageRange(
   id: number,

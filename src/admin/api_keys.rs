@@ -449,6 +449,50 @@ pub async fn get_usage_records(
         .into_response()
 }
 
+/// GET /api/admin/usage/groups?from=YYYY-MM-DD&to=YYYY-MM-DD
+///
+/// 区间用量按「模型」和「API Key」双维度分组，数据源是日汇总而非请求明细：
+/// 明细有留存上限、区间明细查询还会截断到最新 1 万条，在明细上分组会让数字
+/// 随时间倒退；日汇总不裁剪，返回的是区间全集。
+pub async fn get_usage_groups(
+    State(state): State<AdminState>,
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> impl IntoResponse {
+    let Some(tracker) = &state.usage_tracker else {
+        let error = AdminErrorResponse::internal_error("用量追踪未启用");
+        return (StatusCode::SERVICE_UNAVAILABLE, Json(error)).into_response();
+    };
+    let Some(from) = params.get("from") else {
+        let error = AdminErrorResponse::invalid_request("缺少 from 参数");
+        return (StatusCode::BAD_REQUEST, Json(error)).into_response();
+    };
+    let Some(to) = params.get("to") else {
+        let error = AdminErrorResponse::invalid_request("缺少 to 参数");
+        return (StatusCode::BAD_REQUEST, Json(error)).into_response();
+    };
+    let is_valid_date = |s: &str| {
+        s.len() == 10
+            && s.as_bytes()[4] == b'-'
+            && s.as_bytes()[7] == b'-'
+            && chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").is_ok()
+    };
+    if !is_valid_date(from) || !is_valid_date(to) {
+        let error = AdminErrorResponse::invalid_request("from/to 须为 YYYY-MM-DD 格式");
+        return (StatusCode::BAD_REQUEST, Json(error)).into_response();
+    }
+    if from > to {
+        let error = AdminErrorResponse::invalid_request("from 不能晚于 to");
+        return (StatusCode::BAD_REQUEST, Json(error)).into_response();
+    }
+
+    let key_labels: std::collections::HashMap<u32, String> = state
+        .api_key_manager
+        .as_ref()
+        .map(|m| m.list().into_iter().map(|k| (k.id, k.name)).collect())
+        .unwrap_or_default();
+    Json(tracker.get_usage_groups(from, to, &key_labels)).into_response()
+}
+
 /// GET /api/admin/credentials/:id/failure-logs?page=1&page_size=50
 /// 分页获取指定账号的失败日志
 pub async fn get_failure_logs(

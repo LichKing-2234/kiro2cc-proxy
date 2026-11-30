@@ -234,6 +234,36 @@ export interface ModelUsage {
   creditsSaved: number
 }
 
+/** 区间用量分组的一行（`byModel` / `byKey` 共用） */
+export interface GroupUsage {
+  key: string
+  label: string
+  requests: number
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  cost: number
+  credits: number
+  creditsSaved: number
+}
+
+/** 区间用量分组结果（日汇总口径，不受明细截断影响） */
+export interface UsageGroups {
+  fromDate: string
+  toDate: string
+  totalRequests: number
+  totalInputTokens: number
+  totalOutputTokens: number
+  totalCacheReadTokens: number
+  totalCost: number
+  totalCredits: number
+  totalCreditsSaved: number
+  /** 按模型分组，credits 降序 */
+  byModel: GroupUsage[]
+  /** 按 API Key 分组，credits 降序 */
+  byKey: GroupUsage[]
+}
+
 /** 单个 Key 的区间用量（日汇总口径） */
 export interface KeyRangeSummary {
   apiKeyId: number

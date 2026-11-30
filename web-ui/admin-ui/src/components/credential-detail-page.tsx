@@ -5,7 +5,8 @@ import { toast } from '@/lib/toast'
 import { Activity, Calendar, Coins, Cpu, DollarSign, Layers, RotateCw, Wallet } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { FootSep, Metric, MetricFoot, MetricValue, MetricsBar } from '@/components/metrics'
-import { ModelAggPanel } from '@/components/model-agg-panel'
+import { UsageGroupPanel } from '@/components/model-agg-panel'
+import { cstDateString } from '@/components/daily-shared'
 import { PageHead } from '@/components/page-head'
 import { PANEL, PANEL_FOOT, PANEL_TITLE, Pager, TableScroll } from '@/components/table-kit'
 import { UsageLogTable, formatCost, recordCredits } from '@/components/usage-log-table'
@@ -195,8 +196,8 @@ export function CredentialDetailPage({ credentialId, onBack }: CredentialDetailP
         </Metric>
       </MetricsBar>
 
-      {/* 逐模型用量（可折叠面板，聚合与表格结构在 ModelAggPanel 内） */}
-      <ModelAggPanel records={records} />
+      {/* 区间分组（按模型 / 按 Key）：数据源是日汇总，不受明细截断影响 */}
+      <UsageGroupPanel from={cstDateString(0)} to={cstDateString(0)} />
 
       {/* 请求日志（.panel + .tscroll + .panel-foot） */}
       <div className="mt-[15px] flex min-h-0 flex-1 flex-col">

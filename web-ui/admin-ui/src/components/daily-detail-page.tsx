@@ -5,7 +5,7 @@ import { toast } from '@/lib/toast'
 import { RotateCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { UsageMetricsBar } from '@/components/daily-shared'
-import { ModelAggPanel } from '@/components/model-agg-panel'
+import { UsageGroupPanel } from '@/components/model-agg-panel'
 import { PageHead } from '@/components/page-head'
 import { PANEL, PANEL_FOOT, PANEL_TITLE, Pager, TableScroll } from '@/components/table-kit'
 import { UsageLogTable } from '@/components/usage-log-table'
@@ -92,8 +92,8 @@ export function DailyDetailPage({ date, onBack }: DailyDetailPageProps) {
         totalPages={totalPages}
       />
 
-      {/* 按模型分组（当前页）：与详情页同款可折叠面板 */}
-      <ModelAggPanel records={records} />
+      {/* 区间分组（按模型 / 按 Key）：数据源是日汇总，不受明细截断影响 */}
+      <UsageGroupPanel from={date} to={date} />
 
       {/* 请求日志（.panel + .tscroll + .panel-foot），与 API Key 详情页共用同一张表 */}
       <div className="mt-[15px] flex min-h-0 flex-1 flex-col">

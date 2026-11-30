@@ -14,6 +14,7 @@ import type {
   CreateApiKeyRequest,
   UpdateApiKeyRequest,
   KeyRangeSummary,
+  UsageGroups,
   UsageSummary,
   RpmSnapshot,
   UsageRecordsResponse,
@@ -279,6 +280,12 @@ export async function deleteApiKey(id: number): Promise<SuccessResponse> {
 // ============ API Key 用量 ============
 
 // 获取所有 API Key 用量概览
+// 区间用量分组（按模型 / 按 Key），日汇总口径
+export async function getUsageGroups(from: string, to: string): Promise<UsageGroups> {
+  const { data } = await api.get<UsageGroups>('/usage/groups', { params: { from, to } })
+  return data
+}
+
 // 单个 Key 按时间区间的用量（日汇总口径，不受明细分页/裁剪影响）
 export async function getKeyUsageRange(
   id: number,

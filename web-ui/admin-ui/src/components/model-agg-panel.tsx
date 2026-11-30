@@ -1,68 +1,70 @@
 // Copyright (c) 2026 Harllan He. Licensed under MIT.
-// 「按模型分组（当前页）」可折叠面板：账号详情页与 API Key 详情页共用，
-// 聚合逻辑与表格结构自 credential-detail-page.tsx 搬移复用。
+// 区间用量分组面板：按「模型」或「API Key」聚合，可折叠，账号详情页 / API Key
+// 详情页 / 使用日志页共用。
+//
+// 数据源是 `GET /api/admin/usage/groups?from&to`（日汇总聚合），**不是**当前页的
+// 请求明细。旧实现在明细上做分组有两个硬伤：明细按 Key 截断到 10 万条、区间明细
+// 查询还会截断到最新 1 万条，导致分组数字随时间倒退；而且只覆盖当前页，翻页后
+// 数字全变。日汇总按 (key, CST 日期, 账号, 模型) 聚合且不裁剪，分组是区间全集。
 import { useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ChevronDown } from 'lucide-react'
+import { ChevronDown, KeyRound, Loader2 } from 'lucide-react'
 import { CELL, PANEL, ROW_HOVER, TH_BASE, TableScroll } from '@/components/table-kit'
-import { formatCost, getModelColor, recordCredits } from '@/components/usage-log-table'
+import { formatCost, getModelColor } from '@/components/usage-log-table'
+import { Segmented, type SegmentedOption } from '@/components/toolbar'
+import { useUsageGroups } from '@/hooks/use-credentials'
 import { formatTokenCount, localeTag } from '@/lib/locale'
-import type { UsageRecord } from '@/types/api'
+import type { GroupUsage } from '@/types/api'
 
-/** 逐模型用量表头：模型 + 5 个右对齐数值列 */
-const MODEL_COLS: { labelKey: string; num?: boolean }[] = [
-  { labelKey: 'common.colModel' },
+/** 分组维度 */
+type GroupDim = 'model' | 'key'
+
+/** 表头：分组名 + 5 个右对齐数值列（与请求日志同口径） */
+const GROUP_COLS: { labelKey: string; num?: boolean }[] = [
+  { labelKey: 'dailyStats.groupColName' },
   { labelKey: 'apiKeys.colRequests', num: true },
   { labelKey: 'apiKeys.colInputTokens', num: true },
   { labelKey: 'apiKeys.colOutputTokens', num: true },
   { labelKey: 'common.colCost', num: true },
   { labelKey: 'apiKeys.colCredits', num: true },
+  { labelKey: 'dailyStats.groupColShare', num: true },
 ]
 
-interface ModelAgg {
-  requests: number
-  inputTokens: number
-  outputTokens: number
-  cost: number
-  credits: number
-}
+/** 折叠偏好：模块级可变引用，跨实例/跨重挂共享（仅 UI 偏好，非业务数据） */
+const groupOpenRef = { current: true }
+/** 维度偏好同样跨重挂保留：用户在「按 Key」看完再切页不应跳回「按模型」 */
+const groupDimRef: { current: GroupDim } = { current: 'model' }
 
-// 逐模型聚合仅覆盖当前页（全量聚合需后端新接口），标题文案已含「（当前页）」限定
-function aggregateByModel(records: UsageRecord[]): Record<string, ModelAgg> {
-  return records.reduce<Record<string, ModelAgg>>((acc, r) => {
-    const entry = acc[r.model] ?? { requests: 0, inputTokens: 0, outputTokens: 0, cost: 0, credits: 0 }
-    entry.requests += 1
-    entry.inputTokens += r.inputTokens
-    entry.outputTokens += r.outputTokens
-    entry.cost += r.estimatedCost
-    entry.credits += recordCredits(r)
-    acc[r.model] = entry
-    return acc
-  }, {})
-}
-
-/** 按模型分组折叠偏好：模块级可变引用，跨实例/跨重挂共享（仅 UI 偏好，非业务数据） */
-const modelAggOpenRef = { current: true }
-
-export function ModelAggPanel({ records }: { records: UsageRecord[] }) {
+export function UsageGroupPanel({ from, to }: { from: string; to: string }) {
   const { t } = useTranslation()
-  // 折叠偏好为模块级全局（会话内所有实例共享）：切换侧栏 tab / 切换日期范围导致
-  // 宿主组件卸载重挂后，折叠态不丢失；默认展开
-  const [open, setOpen] = useState(modelAggOpenRef.current)
+  const [open, setOpen] = useState(groupOpenRef.current)
+  const [dim, setDim] = useState<GroupDim>(groupDimRef.current)
   const bodyId = useId()
 
+  const { data, isLoading, isError } = useUsageGroups(from, to, open)
+
   const toggle = () => {
-    modelAggOpenRef.current = !open
-    setOpen(modelAggOpenRef.current)
+    groupOpenRef.current = !open
+    setOpen(groupOpenRef.current)
   }
 
-  const byModel = useMemo(() => aggregateByModel(records), [records])
-  if (Object.keys(byModel).length === 0) return null
+  const rows: GroupUsage[] = useMemo(
+    () => (dim === 'model' ? (data?.byModel ?? []) : (data?.byKey ?? [])),
+    [data, dim],
+  )
+
+  // 占比以区间总 credits 为分母：模型维度合计与 Key 维度合计相等（同一份日汇总），
+  // 所以无论切到哪一维，百分比都能加起来 100%
+  const total = data?.totalCredits ?? 0
+
+  const dimOptions: SegmentedOption<GroupDim>[] = [
+    { key: 'model', label: t('dailyStats.groupByModel'), count: data?.byModel.length },
+    { key: 'key', label: t('dailyStats.groupByKey'), count: data?.byKey.length },
+  ]
 
   return (
     <div className="mt-[15px]">
-      {/* 仅箭头 + 文字可点击折叠（外层 flex 让按钮收缩到内容宽度）；保留 panel-title 视觉 */}
-      <div className="mb-[7px] flex">
+      <div className="mb-[7px] flex flex-wrap items-center gap-3">
         <button
           type="button"
           onClick={toggle}
@@ -75,48 +77,112 @@ export function ModelAggPanel({ records }: { records: UsageRecord[] }) {
             strokeWidth={1.8}
             aria-hidden="true"
           />
-          {t('credentials.groupByModel')}
+          {t('dailyStats.groupTitle')}
         </button>
+        {open && (
+          <>
+            <Segmented
+              groupLabel={t('dailyStats.groupTitle')}
+              options={dimOptions}
+              value={dim}
+              onChange={(v) => {
+                groupDimRef.current = v
+                setDim(v)
+              }}
+            />
+            <span className="text-[11px] text-ink-3">
+              {t('dailyStats.groupRangeHint', { from, to })}
+            </span>
+            {data && (
+              <span className="ml-auto font-mono text-[11px] tabular-nums text-ink-3">
+                {t('dailyStats.groupTotal', {
+                  credits: data.totalCredits.toFixed(2),
+                  requests: data.totalRequests.toLocaleString(localeTag()),
+                })}
+              </span>
+            )}
+          </>
+        )}
       </div>
+
       {open && (
-        <section id={bodyId} aria-label={t('credentials.groupByModel')} className={PANEL}>
-          <TableScroll className="max-h-[42vh] overflow-y-auto">
-            <table className="w-full border-separate border-spacing-0">
-              <thead>
-                <tr>
-                  {MODEL_COLS.map((col) => (
-                    <th key={col.labelKey} className={`${TH_BASE} ${col.num ? 'text-right' : ''}`}>
-                      {t(col.labelKey)}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="[&_tr:last-child>td]:border-b-0">
-                {Object.entries(byModel).map(([model, m]) => (
-                  <tr key={model} className={ROW_HOVER}>
-                    <td className={CELL}>
-                      <span className={`font-mono text-[12px] ${getModelColor(model)}`}>{model}</span>
-                    </td>
-                    <td className={`${CELL} text-right font-mono text-[12px] tabular-nums text-ink-2`}>
-                      {m.requests.toLocaleString(localeTag())}
-                    </td>
-                    <td className={`${CELL} text-right font-mono text-[12px] tabular-nums text-ink-2`}>
-                      {formatTokenCount(m.inputTokens)}
-                    </td>
-                    <td className={`${CELL} text-right font-mono text-[12px] tabular-nums text-ink-2`}>
-                      {formatTokenCount(m.outputTokens)}
-                    </td>
-                    <td className={`${CELL} text-right font-mono text-[12px] font-medium tabular-nums text-warn`}>
-                      {formatCost(m.cost)}
-                    </td>
-                    <td className={`${CELL} text-right font-mono text-[12px] font-medium tabular-nums text-brand`}>
-                      {m.credits.toFixed(4)}
-                    </td>
+        <section id={bodyId} aria-label={t('dailyStats.groupTitle')} className={PANEL}>
+          {isLoading && (
+            <div className="flex items-center justify-center gap-2 py-8 text-ink-3">
+              <Loader2 className="size-4 animate-spin" />
+            </div>
+          )}
+          {!isLoading && isError && (
+            <div className="px-4 py-8 text-center text-[12.5px] text-ink-3">
+              {t('common.loadFailed')}
+            </div>
+          )}
+          {!isLoading && !isError && rows.length === 0 && (
+            <div className="px-4 py-8 text-center text-[12.5px] text-ink-3">
+              {t('dailyStats.groupEmpty')}
+            </div>
+          )}
+          {!isLoading && !isError && rows.length > 0 && (
+            <TableScroll className="max-h-[42vh] overflow-y-auto">
+              <table className="w-full border-separate border-spacing-0">
+                <thead>
+                  <tr>
+                    {GROUP_COLS.map((col) => (
+                      <th key={col.labelKey} className={`${TH_BASE} ${col.num ? 'text-right' : ''}`}>
+                        {t(col.labelKey)}
+                      </th>
+                    ))}
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </TableScroll>
+                </thead>
+                <tbody className="[&_tr:last-child>td]:border-b-0">
+                  {rows.map((row) => {
+                    const share = total > 0 ? (row.credits / total) * 100 : 0
+                    return (
+                      <tr key={row.key} className={ROW_HOVER}>
+                        <td className={CELL}>
+                          <span className="inline-flex min-w-0 items-center gap-1.5">
+                            {dim === 'key' && (
+                              <KeyRound
+                                className="size-[12px] flex-none text-ink-3"
+                                strokeWidth={1.8}
+                                aria-hidden="true"
+                              />
+                            )}
+                            <span
+                              className={`truncate text-[12px] ${
+                                dim === 'model' ? `font-mono ${getModelColor(row.label)}` : 'text-ink'
+                              }`}
+                              title={row.label}
+                            >
+                              {row.label}
+                            </span>
+                          </span>
+                        </td>
+                        <td className={`${CELL} text-right font-mono text-[12px] tabular-nums text-ink-2`}>
+                          {row.requests.toLocaleString(localeTag())}
+                        </td>
+                        <td className={`${CELL} text-right font-mono text-[12px] tabular-nums text-ink-2`}>
+                          {formatTokenCount(row.inputTokens)}
+                        </td>
+                        <td className={`${CELL} text-right font-mono text-[12px] tabular-nums text-ink-2`}>
+                          {formatTokenCount(row.outputTokens)}
+                        </td>
+                        <td className={`${CELL} text-right font-mono text-[12px] font-medium tabular-nums text-warn`}>
+                          {formatCost(row.cost)}
+                        </td>
+                        <td className={`${CELL} text-right font-mono text-[12px] font-medium tabular-nums text-brand`}>
+                          {row.credits.toFixed(2)}
+                        </td>
+                        <td className={`${CELL} text-right font-mono text-[12px] tabular-nums text-ink-3`}>
+                          {share.toFixed(1)}%
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </TableScroll>
+          )}
         </section>
       )}
     </div>

@@ -2127,3 +2127,129 @@ mod monthly_quota_tests {
         cleanup(&path);
     }
 }
+
+#[cfg(test)]
+mod usage_groups_tests {
+    use crate::model::usage::{RecordOptions, UsageTracker};
+    use std::collections::HashMap;
+
+    fn temp_usage_path(name: &str) -> std::path::PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("kiro2cc_groups_{}_{}", name, uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("api_key_usage.json")
+    }
+
+    fn cleanup(path: &std::path::Path) {
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    fn rec(tracker: &UsageTracker, key: u32, model: &str, credits: f64) {
+        tracker.record(
+            key,
+            model.to_string(),
+            100,
+            10,
+            RecordOptions {
+                credits_used: Some(credits),
+                ..Default::default()
+            },
+        );
+    }
+
+    /// 双维度分组：按模型与按 Key 各自加总，且与区间总计一致
+    #[tokio::test]
+    async fn groups_split_by_model_and_key_consistently() {
+        let path = temp_usage_path("split");
+        let tracker = UsageTracker::load(&path).unwrap();
+        rec(&tracker, 1, "claude-opus-5.5", 10.0);
+        rec(&tracker, 1, "claude-opus-5.5", 5.0);
+        rec(&tracker, 2, "claude-opus-5.5", 1.0);
+        rec(&tracker, 2, "claude-haiku-4.5", 0.5);
+
+        let date = {
+            // 用今天作为区间，避免依赖固定日期
+            let cst = chrono::FixedOffset::east_opt(8 * 3600).unwrap();
+            chrono::Utc::now()
+                .with_timezone(&cst)
+                .format("%Y-%m-%d")
+                .to_string()
+        };
+        let mut labels = HashMap::new();
+        labels.insert(1u32, "key-one".to_string());
+        labels.insert(2u32, "key-two".to_string());
+
+        let g = tracker.get_usage_groups(&date, &date, &labels);
+        assert_eq!(g.total_requests, 4);
+        assert!((g.total_credits - 16.5).abs() < 1e-9);
+
+        // by_model: opus 16.0（3 次），haiku 0.5（1 次），按 credits 降序
+        assert_eq!(g.by_model.len(), 2);
+        assert_eq!(g.by_model[0].label, "claude-opus-5.5");
+        assert_eq!(g.by_model[0].requests, 3);
+        assert!((g.by_model[0].credits - 16.0).abs() < 1e-9);
+        assert_eq!(g.by_model[1].label, "claude-haiku-4.5");
+
+        // by_key: key 1 = 15.0（2 次），key 2 = 1.5（2 次）
+        assert_eq!(g.by_key.len(), 2);
+        assert_eq!(g.by_key[0].label, "key-one");
+        assert_eq!(g.by_key[0].requests, 2);
+        assert!((g.by_key[0].credits - 15.0).abs() < 1e-9);
+        assert_eq!(g.by_key[1].label, "key-two");
+        assert!((g.by_key[1].credits - 1.5).abs() < 1e-9);
+
+        // 两个维度的合计必须相等（都是区间全集）
+        let model_sum: f64 = g.by_model.iter().map(|r| r.credits).sum();
+        let key_sum: f64 = g.by_key.iter().map(|r| r.credits).sum();
+        assert!((model_sum - key_sum).abs() < 1e-9);
+        assert!((model_sum - g.total_credits).abs() < 1e-9);
+        cleanup(&path);
+    }
+
+    /// 区间外（未来日期）不应计入
+    #[tokio::test]
+    async fn groups_respect_range_bounds() {
+        let path = temp_usage_path("bounds");
+        let tracker = UsageTracker::load(&path).unwrap();
+        rec(&tracker, 1, "claude-opus-5.5", 10.0);
+        let labels = HashMap::new();
+        let g = tracker.get_usage_groups("1999-01-01", "1999-01-31", &labels);
+        assert_eq!(g.total_requests, 0);
+        assert!(g.by_model.is_empty());
+        assert!(g.by_key.is_empty());
+        cleanup(&path);
+    }
+
+    /// 缺映射标签时退化为 `#<id>`，不能丢行
+    #[tokio::test]
+    async fn groups_fall_back_to_id_label() {
+        let path = temp_usage_path("labels");
+        let tracker = UsageTracker::load(&path).unwrap();
+        rec(&tracker, 42, "claude-opus-5.5", 1.0);
+        let date = {
+            let cst = chrono::FixedOffset::east_opt(8 * 3600).unwrap();
+            chrono::Utc::now()
+                .with_timezone(&cst)
+                .format("%Y-%m-%d")
+                .to_string()
+        };
+        let g = tracker.get_usage_groups(&date, &date, &HashMap::new());
+        assert_eq!(g.by_key.len(), 1);
+        assert_eq!(g.by_key[0].label, "#42");
+        assert_eq!(g.by_key[0].key, "42");
+        cleanup(&path);
+    }
+
+    /// 倒置区间（from > to）返回空而不是 panic
+    #[tokio::test]
+    async fn groups_handle_inverted_range() {
+        let path = temp_usage_path("inverted");
+        let tracker = UsageTracker::load(&path).unwrap();
+        rec(&tracker, 1, "claude-opus-5.5", 10.0);
+        let g = tracker.get_usage_groups("2026-12-31", "2026-01-01", &HashMap::new());
+        assert_eq!(g.total_requests, 0);
+        cleanup(&path);
+    }
+}

@@ -140,6 +140,48 @@ pub struct CredentialUsageSummary {
     pub total_cache_read_tokens: u64,
 }
 
+/// 区间内单个分组的用量（`byModel` / `byKey` 共用）
+///
+/// 直接由日汇总聚合，**不受请求明细的 `MAX_RECORDS_PER_KEY`（单 Key 10 万条）
+/// 与区间查询的 `MAX_RANGE_TOTAL`（1 万条）截断影响**：明细被裁剪后只剩最近
+/// 若干条，在明细上做分组的数字会随时间倒退；日汇总按
+/// `(key, CST 日期, 账号, 模型)` 聚合且不裁剪，因此这里的数字是区间全集。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupUsage {
+    /// 分组键：模型名（`byModel`）或 API Key ID 的字符串形式（`byKey`）
+    pub key: String,
+    /// 展示名：模型名 / API Key 名称（`byKey` 时由调用方回填）
+    pub label: String,
+    pub requests: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cost: f64,
+    pub credits: f64,
+    pub credits_saved: f64,
+}
+
+/// 区间用量分组结果
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageGroups {
+    pub from_date: String,
+    pub to_date: String,
+    /// 区间总计（与分组同口径，供前端校验与占比计算）
+    pub total_requests: u64,
+    pub total_input_tokens: u64,
+    pub total_output_tokens: u64,
+    pub total_cache_read_tokens: u64,
+    pub total_cost: f64,
+    pub total_credits: f64,
+    pub total_credits_saved: f64,
+    /// 按模型分组，按 credits 降序
+    pub by_model: Vec<GroupUsage>,
+    /// 按 API Key 分组，按 credits 降序
+    pub by_key: Vec<GroupUsage>,
+}
+
 impl UsageTracker {
     /// 汇总指定账号满足 `keep` 条件的日汇总行
     fn sum_credential(&self, credential_id: u64, keep: impl Fn(&DailyKey) -> bool) -> DayTotals {
@@ -306,6 +348,64 @@ impl UsageTracker {
         }
     }
 
+    /// 按 CST 闭区间 `[from, to]` 同时按「模型」和「API Key」分组聚合
+    ///
+    /// 走日汇总而非请求明细：明细有留存上限（见 `MAX_RECORDS_PER_KEY`），
+    /// 区间明细查询也会截断到最新 1 万条，二者都会让分组数字失真；
+    /// 日汇总不裁剪，因此这里返回的是区间内的完整聚合。
+    ///
+    /// `key_labels` 把 API Key ID 映射成可读名称（缺失时退化为 `#<id>`）。
+    pub fn get_usage_groups(
+        &self,
+        from_date: &str,
+        to_date: &str,
+        key_labels: &std::collections::HashMap<u32, String>,
+    ) -> UsageGroups {
+        let mut total = DayTotals::default();
+        let mut by_model: std::collections::BTreeMap<String, DayTotals> =
+            std::collections::BTreeMap::new();
+        let mut by_key: std::collections::BTreeMap<u32, DayTotals> =
+            std::collections::BTreeMap::new();
+
+        if !from_date.is_empty() && !to_date.is_empty() && from_date <= to_date {
+            for (k, t) in self.daily.read().iter() {
+                if from_date <= k.date.as_str() && k.date.as_str() <= to_date {
+                    total.merge(t);
+                    by_model.entry(k.model.clone()).or_default().merge(t);
+                    by_key.entry(k.api_key_id).or_default().merge(t);
+                }
+            }
+        }
+
+        // 统一按 credits 降序：前端默认展示「谁最贵」，其余列由用户自行排序
+        let model_rows = sorted_groups(
+            by_model
+                .into_iter()
+                .map(|(model, t)| group_of(model.clone(), model, &t)),
+        );
+        let key_rows = sorted_groups(by_key.into_iter().map(|(id, t)| {
+            let label = key_labels
+                .get(&id)
+                .cloned()
+                .unwrap_or_else(|| format!("#{id}"));
+            group_of(id.to_string(), label, &t)
+        }));
+
+        UsageGroups {
+            from_date: from_date.to_string(),
+            to_date: to_date.to_string(),
+            total_requests: total.requests,
+            total_input_tokens: total.input_tokens,
+            total_output_tokens: total.output_tokens,
+            total_cache_read_tokens: total.cache_read_tokens,
+            total_cost: total.cost,
+            total_credits: total.credits,
+            total_credits_saved: total.credits_saved,
+            by_model: model_rows,
+            by_key: key_rows,
+        }
+    }
+
     /// 按 CST（UTC+8）日期聚合所有请求，返回按日期降序的汇总列表
     ///
     /// 读日汇总而非明细缓冲：已结束的日期不会随新请求到来而减少。
@@ -464,4 +564,32 @@ impl UsageTracker {
             total_pages,
         }
     }
+}
+
+/// 把一份 `DayTotals` 转成对外分组行
+fn group_of(key: String, label: String, t: &DayTotals) -> GroupUsage {
+    GroupUsage {
+        key,
+        label,
+        requests: t.requests,
+        input_tokens: t.input_tokens,
+        output_tokens: t.output_tokens,
+        cache_read_tokens: t.cache_read_tokens,
+        cost: t.cost,
+        credits: t.credits,
+        credits_saved: t.credits_saved,
+    }
+}
+
+/// 按 credits 降序、requests 降序、label 升序稳定排序，保证同额时顺序可预期
+fn sorted_groups(rows: impl Iterator<Item = GroupUsage>) -> Vec<GroupUsage> {
+    let mut rows: Vec<GroupUsage> = rows.collect();
+    rows.sort_by(|a, b| {
+        b.credits
+            .partial_cmp(&a.credits)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(b.requests.cmp(&a.requests))
+            .then(a.label.cmp(&b.label))
+    });
+    rows
 }

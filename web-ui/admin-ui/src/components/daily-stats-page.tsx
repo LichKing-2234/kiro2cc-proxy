@@ -6,7 +6,7 @@ import { toast } from '@/lib/toast'
 import { BarChart3, CalendarDays, RotateCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { CustomRangeDialog, RANGE_DAYS, UsageMetricsBar, cstDateString, type CustomRange } from '@/components/daily-shared'
-import { ModelAggPanel } from '@/components/model-agg-panel'
+import { UsageGroupPanel } from '@/components/model-agg-panel'
 import { PageHead } from '@/components/page-head'
 import { PANEL, PANEL_FOOT, PANEL_TITLE, Pager, TableScroll } from '@/components/table-kit'
 import { Segmented } from '@/components/toolbar'
@@ -229,8 +229,8 @@ function TodayRecordsView({ daily, dailyLoading, dailyError }: DailyTotalsProps)
         totalPages={totalPages}
       />
 
-      {/* 按模型分组（当前页）：与详情页同款可折叠面板 */}
-      <ModelAggPanel records={records} />
+      {/* 区间分组（按模型 / 按 Key）：数据源是日汇总，不受明细截断影响 */}
+      <UsageGroupPanel from={todayCst} to={todayCst} />
 
       {/* 请求日志（.panel + .tscroll + .panel-foot），与单日明细页共用同一张表 */}
       <div className="mt-[15px] flex min-h-0 flex-1 flex-col">
@@ -316,8 +316,8 @@ function CustomRangeRecordsView({
         totalPages={totalPages}
       />
 
-      {/* 按模型分组（当前页）：与详情页同款可折叠面板 */}
-      <ModelAggPanel records={records} />
+      {/* 区间分组（按模型 / 按 Key）：数据源是日汇总，不受明细截断影响 */}
+      <UsageGroupPanel from={range.from} to={range.to} />
 
       {/* 请求日志（.panel + .tscroll + .panel-foot），与今日视图共用同一张表 */}
       <div className="mt-[15px] flex min-h-0 flex-1 flex-col">
