@@ -11,6 +11,8 @@ import { ApiKeyPanelFoot } from '@/components/api-key-panel-foot'
 import { Button } from '@/components/ui/button'
 import { useQueryClient } from '@tanstack/react-query'
 import { useApiKeys, useCreateApiKey, useUpdateApiKey, useDeleteApiKey, useAllUsage, useResetKeyUsage, useRpm, useCredentials, useCredentialBalances, useDailyUsage } from '@/hooks/use-credentials'
+import { useQueries } from '@tanstack/react-query'
+import { cstMonthStart, cstToday } from '@/lib/cst'
 import { CreateKeyDialog } from '@/components/api-keys/create-key-dialog'
 import { EditKeyDialog } from '@/components/api-keys/edit-key-dialog'
 import { PurgeDialog } from '@/components/api-keys/purge-dialog'
@@ -18,6 +20,7 @@ import {
   deleteApiKey as deleteApiKeyApi,
   resetKeyUsage as resetKeyUsageApi,
   updateApiKey as updateApiKeyApi,
+  getKeyUsageRange,
 } from '@/api/credentials'
 import { extractErrorMessage } from '@/lib/utils'
 import { copyToClipboard as writeToClipboard } from '@/lib/clipboard'
@@ -121,6 +124,27 @@ export function ApiKeysPanel({ onViewDetail }: ApiKeysPanelProps) {
   // 构建 key_id -> usage 的映射
   const usageMap = new Map<number, UsageSummary>()
   usageData?.forEach((u) => usageMap.set(u.apiKeyId, u))
+
+  // 月度额度 Key 的当月用量：只对 quotaWindow=monthly 的 Key 拉一次区间汇总（本月 1 号至今），
+  // 累计口径的 Key 不请求，避免为无关 Key 增加一次日汇总扫描。
+  const monthlyKeyIds = (apiKeys ?? [])
+    .filter((k) => k.quotaWindow === 'monthly')
+    .map((k) => k.id)
+    .sort((a, b) => a - b)
+  const monthStart = cstMonthStart()
+  const monthRangeQueries = useQueries({
+    queries: monthlyKeyIds.map((id) => ({
+      queryKey: ['keyUsageRange', id, { start: monthStart, end: cstToday() }],
+      queryFn: () => getKeyUsageRange(id, { start: monthStart, end: cstToday() }),
+      refetchInterval: 60000,
+    })),
+  })
+  const monthUsageOf = (id: number) => {
+    const idx = monthlyKeyIds.indexOf(id)
+    if (idx < 0) return undefined
+    const data = monthRangeQueries[idx]?.data
+    return data ? { credits: data.totalCredits, cost: data.totalCost } : undefined
+  }
 
   const handleResetUsage = async (key: ApiKeyItem) => {
     if (!(await confirmDialog(t('apiKeys.confirmResetUsage', { name: key.name })))) return

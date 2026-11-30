@@ -233,7 +233,7 @@
     "toastDeleteFailed": "删除失败: {{message}}",
     "todayCredits": "今日 Credits",
     "todayRequestsCount": "今日 {{count}} 请求",
-    "groupByModel": "按模型分组",
+    "groupByModel": "按模型",
     "addDialogTitle": "添加账号",
     "addDialogSubtitle": "选择认证方式并填写 Kiro 账号凭据",
     "editDialogTitle": "编辑账号 #{{id}}",
@@ -471,7 +471,10 @@
     "apiKeyAddButton": "添加账号",
     "apiKeyAddingButton": "添加中…",
     "kiroApiKeyMenuItem": "Kiro API Key",
-    "kiroApiKeyMenuItemDesc": "粘贴 ksk_… Key，无需 OAuth 流程"
+    "kiroApiKeyMenuItemDesc": "粘贴 ksk_… Key，无需 OAuth 流程",
+    "groupTitle": "区间用量分组",
+    "groupByKey": "按 API Key",
+    "groupColName": "分组"
   },
   "apiKeys": {
     "pageSubtitle": "管理访问凭据、配额与速率上限",

@@ -1694,6 +1694,103 @@ fn test_pricing_infer_cache_read_skips_unmeasured_models() {
             "{model}"
         );
     }
+
+    /// 按 API Key 分组：与 by-model 同一份日汇总、同一套过滤语义
+    #[tokio::test]
+    async fn test_key_summaries_group_range_and_filter() {
+        use crate::model::usage::UsageFilter;
+        let path = temp_usage_path("key_summaries");
+        let tracker = UsageTracker::load(&path).unwrap();
+
+        inject_key_record_at(
+            &tracker,
+            1,
+            Some(1),
+            utc_at("2026-10-01T04:00:00Z"),
+            0.5,
+            Some(2.0),
+        );
+        inject_key_record_at(
+            &tracker,
+            1,
+            Some(1),
+            utc_at("2026-10-02T04:00:00Z"),
+            0.5,
+            Some(3.0),
+        );
+        inject_key_record_at(
+            &tracker,
+            2,
+            Some(2),
+            utc_at("2026-10-02T05:00:00Z"),
+            0.5,
+            Some(1.0),
+        );
+
+        let mut labels = HashMap::new();
+        labels.insert(1u32, "key-one".to_string());
+        labels.insert(2u32, "key-two".to_string());
+
+        // 不限日期：1 号 Key 5.0（2 次）在前，2 号 Key 1.0（1 次）在后
+        let all = tracker.get_key_summaries_filtered(None, UsageFilter::default(), &labels);
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].api_key_id, 1);
+        assert_eq!(all[0].label, "key-one");
+        assert_eq!(all[0].requests, 2);
+        assert_eq!(all[0].input_tokens, 200);
+        assert!((all[0].credits - 5.0).abs() < 1e-9);
+        assert_eq!(all[1].api_key_id, 2);
+        assert!((all[1].credits - 1.0).abs() < 1e-9);
+
+        // 与 by-model 的合计一致（同一份日汇总的两个切面）
+        let model_total: f64 = tracker
+            .get_model_summaries_filtered(None, UsageFilter::default())
+            .iter()
+            .map(|m| m.credits)
+            .sum();
+        let key_total: f64 = all.iter().map(|k| k.credits).sum();
+        assert!((model_total - key_total).abs() < 1e-9);
+
+        // 闭区间只含 10-02：1 号 3.0 + 2 号 1.0
+        let day2 = tracker.get_key_summaries_filtered(
+            Some(("2026-10-02", "2026-10-02")),
+            UsageFilter::default(),
+            &labels,
+        );
+        assert_eq!(day2.len(), 2);
+        assert!((day2[0].credits - 3.0).abs() < 1e-9);
+
+        // 区间外为空
+        assert!(
+            tracker
+                .get_key_summaries_filtered(
+                    Some(("2026-10-03", "2026-10-05")),
+                    UsageFilter::default(),
+                    &labels
+                )
+                .is_empty()
+        );
+
+        // 账号过滤：只剩 2 号账号 → 对应 2 号 Key
+        let acct2 = tracker.get_key_summaries_filtered(
+            None,
+            UsageFilter {
+                api_key_id: None,
+                credential_id: Some(2),
+            },
+            &labels,
+        );
+        assert_eq!(acct2.len(), 1);
+        assert_eq!(acct2[0].api_key_id, 2);
+
+        // 缺失标签退化为 #<id>，不丢行
+        let no_labels =
+            tracker.get_key_summaries_filtered(None, UsageFilter::default(), &HashMap::new());
+        assert_eq!(no_labels.len(), 2);
+        assert!(no_labels.iter().any(|k| k.label == "#1"));
+
+        cleanup_usage_path(&path);
+    }
 }
 
 #[test]
