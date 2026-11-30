@@ -294,24 +294,13 @@ async fn main() {
         // 此刻尚未开始服务请求，无并发风险。
         manager.seed_id_counter_at_least(tracker.max_api_key_id());
 
-        // 存量 Key 的月度额度策略：把名称以 `monthlyQuotaKeyPrefix` 开头的 Key
-        // （即 kiro-native-gateway 自动建的 sub2api-* 系列）统一成
-        // `spendingLimit=<credits> / limitUnit=credits / quotaWindow=monthly`。
-        // 幂等：已符合的 Key 不写盘，每次启动都跑一次也不会改动文件。
+        // 新建 Key 的默认月度额度：命中 `monthlyQuotaKeyPrefix` 的 Key 在创建时
+        // 自动带 `spendingLimit=<credits> / limitUnit=credits / quotaWindow=monthly`。
+        // 只影响新建；已存在的 Key 额度不在这里改动（由 Admin 面板手动设置）。
         if let Some(limit) = config.monthly_quota_credits {
             let prefix = config.monthly_quota_key_prefix.clone();
-            // 新建 Key（含网关自动建的）也走同一额度
             manager.set_create_quota_default(Some(limit), &prefix);
-            let applied = manager.apply_monthly_quota(limit, |key| key.name.starts_with(&prefix));
-            match applied {
-                Ok(0) => tracing::info!(
-                    "月度额度策略已就绪：{prefix}* Key 均为 {limit} credits/月（无需变更）"
-                ),
-                Ok(n) => tracing::info!(
-                    "月度额度策略已套用：{n} 个 {prefix}* Key 改为 {limit} credits/月"
-                ),
-                Err(e) => tracing::error!("套用月度额度策略失败（Key 保持不变）: {e}"),
-            }
+            tracing::info!("新建 Key 默认额度已启用：{prefix}* → {limit} credits/月");
         }
 
         tracing::info!("API Key 多用户管理已启用");

@@ -285,23 +285,22 @@ pub struct Config {
     #[serde(default)]
     pub debug_logs: bool,
 
-    /// 新建 Key 的默认月度额度（credits），None = 不设默认额度（旧行为）
+    /// **新建** Key 的默认月度额度（credits），None = 不设默认额度（旧行为）
     ///
-    /// 配置后：
-    /// - `POST /api/admin/api-keys` 未显式传 `spendingLimit` 时，按本值创建
-    ///   `limitUnit=credits` / `quotaWindow=monthly` 的 Key；
-    /// - 进程启动时把**名称等于该策略来源的外部 Key**（`monthly_quota_key_prefix`）
-    ///   的存量 Key 一次性套用同一额度（幂等，已符合的不写盘）。
+    /// `POST /api/admin/api-keys` 未显式传 `spendingLimit` 且名称命中
+    /// `monthly_quota_key_prefix` 时，按本值创建
+    /// `limitUnit=credits` / `quotaWindow=monthly` 的 Key。
     ///
-    /// 只影响 `prefix` 匹配的 Key；手工创建的 Key（如 `claude`、`agent`）保持原额度。
+    /// 只作用于「新建」，**不会**回改任何已存在的 Key：存量 Key 的额度一律由
+    /// Admin 面板（或 `PUT /api/admin/api-keys/:id`）按需手动设置。
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub monthly_quota_credits: Option<f64>,
 
-    /// 套用 `monthly_quota_credits` 的 Key 名前缀，默认 `sub2api-`
+    /// 套用上述两个额度的 Key 名前缀，默认 `sub2api-`
     ///
     /// 与 kiro-native-gateway 自动建 Key 的命名（`sub2api-<user_id>-<identity>`）对齐：
-    /// 只给「网关自动建的 Key」加默认额度，不影响管理员手工 Key。
+    /// 只给「网关自动建的 Key」加额度，不影响管理员手工 Key（如 `claude`、`agent`）。
     #[serde(default = "default_monthly_quota_key_prefix")]
     pub monthly_quota_key_prefix: String,
 
@@ -580,11 +579,17 @@ impl Config {
         {
             self.write_chunking_max_lines = n;
         }
-        // 月度额度默认值（Helm 注入）；解析失败保留配置文件里的值，不让容器起不来
-        if let Ok(v) = env::var("MONTHLY_QUOTA_CREDITS") {
-            match v.trim().parse::<f64>() {
-                Ok(n) if n.is_finite() && n > 0.0 => self.monthly_quota_credits = Some(n),
-                _ => tracing::warn!("MONTHLY_QUOTA_CREDITS 非法（需为正数），已忽略: {v}"),
+        // 新建 Key 的默认月度额度（Helm 注入）；解析失败保留配置文件里的值，
+        // 不让容器起不来。空串 = 显式关闭默认额度。
+        if let Ok(raw) = env::var("MONTHLY_QUOTA_CREDITS") {
+            let raw = raw.trim();
+            if raw.is_empty() {
+                self.monthly_quota_credits = None;
+            } else {
+                match raw.parse::<f64>() {
+                    Ok(n) if n.is_finite() && n > 0.0 => self.monthly_quota_credits = Some(n),
+                    _ => tracing::warn!("MONTHLY_QUOTA_CREDITS 非法（需为正数），已忽略: {raw}"),
+                }
             }
         }
         if let Ok(v) = env::var("MONTHLY_QUOTA_KEY_PREFIX")
