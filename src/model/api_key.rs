@@ -521,49 +521,6 @@ impl ApiKeyManager {
         *self.create_quota_default.write() = value;
     }
 
-    /// 批量套用月度额度策略：把匹配 `matches` 的 Key 设成
-    /// `spending_limit=limit` / `limit_unit=credits` / `quota_window=monthly`，
-    /// 已符合策略的 Key 不写盘。
-    ///
-    /// 用于存量 Key 的「一键改月度额度」：`config.monthlyQuotaCredits` 启动时自动套用
-    /// 一次（见 `main`），Admin 面板的批量操作也走同一路径，口径只有一处。
-    /// 返回实际被改写的 Key 数量。
-    pub fn apply_monthly_quota(
-        &self,
-        limit: f64,
-        matches: impl Fn(&ApiKey) -> bool,
-    ) -> anyhow::Result<usize> {
-        if !limit.is_finite() || limit <= 0.0 {
-            anyhow::bail!("monthly quota limit must be a positive finite number");
-        }
-        let mut changed = 0usize;
-        {
-            let mut keys = self.keys.write();
-            for key in keys.iter_mut() {
-                if !matches(key) {
-                    continue;
-                }
-                let same_limit = key
-                    .spending_limit
-                    .map(|v| (v - limit).abs() < f64::EPSILON)
-                    .unwrap_or(false);
-                let same_unit = key.limit_unit.eq_ignore_ascii_case("credits");
-                let same_window = normalize_quota_window(&key.quota_window) == QUOTA_WINDOW_MONTHLY;
-                if same_limit && same_unit && same_window {
-                    continue;
-                }
-                key.spending_limit = Some(limit);
-                key.limit_unit = "credits".to_string();
-                key.quota_window = QUOTA_WINDOW_MONTHLY.to_string();
-                changed += 1;
-            }
-        }
-        if changed > 0 {
-            self.save()?;
-        }
-        Ok(changed)
-    }
-
     // APPEND_MARKER2
 }
 
@@ -843,59 +800,6 @@ mod quota_window_tests {
         assert_eq!(normalize_quota_window("weekly"), QUOTA_WINDOW_LIFETIME);
     }
 
-    /// 存量 Key 批量套用月度额度：幂等、只改命中前缀的 Key
-    #[test]
-    fn apply_monthly_quota_only_touches_matching_keys_and_is_idempotent() {
-        let (mgr, dir) = temp_manager("apply");
-        let auto = mgr
-            .create(
-                "sub2api-16-alice@agora.io".to_string(),
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                true,
-            )
-            .unwrap();
-        let manual = mgr
-            .create(
-                "claude".to_string(),
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                true,
-            )
-            .unwrap();
-
-        let changed = mgr
-            .apply_monthly_quota(2000.0, |k| k.name.starts_with("sub2api-"))
-            .unwrap();
-        assert_eq!(changed, 1);
-
-        let keys = mgr.list();
-        let auto_now = keys.iter().find(|k| k.id == auto.id).unwrap();
-        assert_eq!(auto_now.spending_limit, Some(2000.0));
-        assert_eq!(auto_now.limit_unit, "credits");
-        assert_eq!(auto_now.quota_window, QUOTA_WINDOW_MONTHLY);
-
-        let manual_now = keys.iter().find(|k| k.id == manual.id).unwrap();
-        assert_eq!(manual_now.spending_limit, None);
-        assert_eq!(manual_now.quota_window, QUOTA_WINDOW_LIFETIME);
-
-        // 第二次套用不产生变更（不重复写盘）
-        assert_eq!(
-            mgr.apply_monthly_quota(2000.0, |k| k.name.starts_with("sub2api-"))
-                .unwrap(),
-            0
-        );
-        cleanup(&dir);
-    }
-
     /// 默认创建额度只作用于命中前缀且调用方未显式给额度的 Key
     #[test]
     fn create_applies_default_monthly_quota_by_prefix() {
@@ -972,13 +876,48 @@ mod quota_window_tests {
         assert_eq!(key.quota_window, QUOTA_WINDOW_LIFETIME);
         cleanup(&dir);
     }
-
-    /// 非正数额度拒绝写入，避免把额度错误地设成 0（等于立即封禁）
+    /// 回归：配置的默认额度**只作用于新建**，不得回改任何已存在的 Key
+    /// （存量额度由管理员在面板手动设置，程序启动不该覆盖人工决定）
     #[test]
-    fn apply_monthly_quota_rejects_non_positive_limit() {
-        let (mgr, dir) = temp_manager("apply_invalid");
-        assert!(mgr.apply_monthly_quota(0.0, |_| true).is_err());
-        assert!(mgr.apply_monthly_quota(f64::NAN, |_| true).is_err());
+    fn create_default_never_touches_existing_keys() {
+        let (mgr, dir) = temp_manager("no_backfill");
+        // 存量 Key：先以「不限额度」建出来，模拟历史遗留
+        let legacy = mgr
+            .create(
+                "sub2api-7-legacy@agora.io".to_string(),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                true,
+            )
+            .unwrap();
+        assert_eq!(legacy.spending_limit, None);
+
+        // 之后才启用默认额度策略
+        mgr.set_create_quota_default(Some(2000.0), "sub2api-");
+
+        // 存量 Key 必须原样不动
+        let after = mgr.list().into_iter().find(|k| k.id == legacy.id).unwrap();
+        assert_eq!(after.spending_limit, None, "存量 Key 不得被默认策略改写");
+        assert_eq!(after.quota_window, QUOTA_WINDOW_LIFETIME);
+
+        // 新建的才拿 2000
+        let fresh = mgr
+            .create(
+                "sub2api-8-new@agora.io".to_string(),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                true,
+            )
+            .unwrap();
+        assert_eq!(fresh.spending_limit, Some(2000.0));
         cleanup(&dir);
     }
 }
