@@ -271,6 +271,19 @@ export interface KeyRangeModel {
   creditsSaved: number
 }
 
+/** 按 API Key 分组的用量（`GET /api/admin/usage/by-key`） */
+export interface ApiKeyUsage {
+  apiKeyId: number
+  /** 展示名：Key 名称，缺失时为 `#<id>` */
+  label: string
+  requests: number
+  inputTokens: number
+  outputTokens: number
+  cost: number
+  credits: number
+  creditsSaved: number
+}
+
 // 支持的模型条目（字段名与后端 Model 结构体保持一致，非 camelCase）
 export interface ModelItem {
   id: string

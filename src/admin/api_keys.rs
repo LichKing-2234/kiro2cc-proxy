@@ -476,6 +476,44 @@ pub async fn get_usage_by_model(
     Json(tracker.get_model_summaries_filtered(range, filter)).into_response()
 }
 
+/// GET /api/admin/usage/by-key?from=YYYY-MM-DD&to=YYYY-MM-DD&credential_id=2
+/// 按 API Key 聚合的全量用量（日汇总口径）。
+///
+/// 是 `usage/by-model` 的镜像维度：后者回答「某个 Key 用了哪些模型」，
+/// 这里回答「这段时间每个 Key 各用了多少」。from/to 同 `by-model` 一样须
+/// 同时给出或同时省略；`api_key_id` 过滤在这里没意义（会把结果集裁成一行），
+/// 故只接受 `credential_id`。
+pub async fn get_usage_by_key(
+    State(state): State<AdminState>,
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> impl IntoResponse {
+    let Some(tracker) = &state.usage_tracker else {
+        let error = AdminErrorResponse::internal_error("用量追踪未启用");
+        return (StatusCode::SERVICE_UNAVAILABLE, Json(error)).into_response();
+    };
+    let range = if params.contains_key("from") || params.contains_key("to") {
+        match parse_cst_date_range(&params) {
+            Ok(r) => Some(r),
+            Err(message) => return bad_request(message),
+        }
+    } else {
+        None
+    };
+    let mut filter = match parse_usage_filter(&params) {
+        Ok(f) => f,
+        Err(message) => return bad_request(message),
+    };
+    // 按 Key 分组时再按单个 Key 过滤只会剩一行，直接忽略，避免调用方误用后得到空/单行结果
+    filter.api_key_id = None;
+
+    let labels: std::collections::HashMap<u32, String> = state
+        .api_key_manager
+        .as_ref()
+        .map(|m| m.list().into_iter().map(|k| (k.id, k.name)).collect())
+        .unwrap_or_default();
+    Json(tracker.get_key_summaries_filtered(range, filter, &labels)).into_response()
+}
+
 /// 400 响应（invalid_request）
 fn bad_request(message: &str) -> Response {
     let error = AdminErrorResponse::invalid_request(message);
