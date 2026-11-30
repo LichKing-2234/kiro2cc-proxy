@@ -91,6 +91,24 @@ export function ApiKeyDetailPage({ keyId, onBack }: ApiKeyDetailPageProps) {
         onBack={onBack}
         actions={
           <>
+            {apiKey?.spendingLimit != null && (
+              <span
+                className={`${TAG_BASE} ${
+                  apiKey.quotaWindow === 'monthly'
+                    ? 'bg-brand-soft text-brand'
+                    : 'bg-surface-3 text-ink-2'
+                }`}
+                title={
+                  apiKey.quotaWindow === 'monthly'
+                    ? t('apiKeys.quotaMonthlyHintShort')
+                    : t('apiKeys.quotaWindowLifetime')
+                }
+              >
+                {apiKey.quotaWindow === 'monthly'
+                  ? t('apiKeys.quotaBadgeMonthly', { amount: apiKey.spendingLimit.toFixed(0), unit: apiKey.limitUnit === 'credits' ? 'cr' : 'USD' })
+                  : t('apiKeys.quotaBadgeLifetime', { amount: apiKey.spendingLimit.toFixed(0), unit: apiKey.limitUnit === 'credits' ? 'cr' : 'USD' })}
+              </span>
+            )}
             {status && (
               <span className={`${TAG_BASE} ${STATUS_VISUAL[status].cls}`}>
                 <span

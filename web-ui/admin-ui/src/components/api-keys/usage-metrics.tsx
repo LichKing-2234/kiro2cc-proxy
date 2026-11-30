@@ -17,7 +17,15 @@ interface UsageMetricsProps {
   cumulative: { requests: number; tokens: number }
   todayStats: DailySummary | null
   sinceLabel: string | null
-  topQuota: { name: string; used: number; limit: number; unit: 'usd' | 'credits'; percent: number } | null
+  topQuota: {
+    name: string
+    used: number
+    limit: number
+    unit: 'usd' | 'credits'
+    percent: number
+    /** 该 Key 是月度额度：卡片标题与数值都需标「本月」，避免和累计口径混淆 */
+    monthly: boolean
+  } | null
 }
 
 export function ApiKeysUsageMetrics({
@@ -120,6 +128,11 @@ export function ApiKeysUsageMetrics({
               <div className="mt-[3px] text-[11px] text-ink-3">{t('apiKeys.metricQuotaEmpty')}</div>
             ) : (
               <div className="mt-[3px] truncate pr-14 text-[11px] text-ink-3">
+                {topQuota.monthly && (
+                  <span className="mr-1 rounded-[3px] bg-brand-soft px-1 py-px text-[10px] font-semibold text-brand">
+                    {t('apiKeys.quotaMonthlyBadge')}
+                  </span>
+                )}
                 Key <b className="font-medium text-ink-2">{topQuota.name}</b>
                 {' · '}
                 <span className={`font-semibold ${quotaTone(topQuota.percent).text}`}>
