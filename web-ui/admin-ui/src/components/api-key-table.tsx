@@ -76,8 +76,15 @@ export function ApiKeyTable({
                 />
               </th>
               {COLUMNS.map((col) => (
-                <th key={col.labelKey} className={`${TH_BASE} ${col.num ? 'text-right' : ''}`}>
+                <th
+                  key={col.labelKey}
+                  className={`${TH_BASE} ${col.num ? 'text-right' : ''}`}
+                  title={col.labelKey === 'apiKeys.colSpendLimit' ? t('apiKeys.colSpendLimitHint') : undefined}
+                >
                   {t(col.labelKey)}
+                  {col.labelKey === 'apiKeys.colSpendLimit' && (
+                    <span className="ml-1 font-normal text-ink-3">{t('apiKeys.colSpendLimitSuffix')}</span>
+                  )}
                 </th>
               ))}
             </tr>
