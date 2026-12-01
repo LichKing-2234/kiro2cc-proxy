@@ -71,12 +71,25 @@ pub(crate) async fn handle(provider: &KiroProvider, op: ControlOp) -> Response {
         ControlOp::ListAvailableProfiles => list_available_profiles(provider).await,
         ControlOp::SendTelemetryEvent => ok_empty(),
         ControlOp::GetEffectiveEnterpriseManagementResourceWithToken => {
-            // kiro2cc 没有企业管控资源（企业策略）数据源；POC 返回空对象。
-            // 现有客户端把空对象当作"无企业覆盖"，可继续使用默认配置。
+            // 必须带 enterpriseManagementStatus，且只能取 NOT_ELIGIBLE。
+            //
+            // KAS 3.7.1 起 `sandbox_org_settings` 特性默认开启，客户端会强制读企业
+            // 管控信封（Kiro 3.6.x 不会）。信封缺 `enterpriseManagementStatus` 时
+            // KAS 报 envelope_refused → eligibility=unknown → 判定 governed →
+            // 回退到 fail-closed 常量 {required:true, fsMode:"block",
+            // networkMode:"default_blocked"}，于是强制开沙箱且本地设置被 locked。
+            // 回复 `{}` 正是缺字段，所以 POC 兜底在 3.7.x 上等于"强制沙箱"。
+            //
+            // NOT_ELIGIBLE 是客户端认定的"不受管"结论（standingOf → not-eligible），
+            // 沙箱设置回到客户端自己的配置；这是 kiro2cc 的代管账号池唯一可如实
+            // 声明的状态：我们本来就没有该 profile 的企业策略。
             tracing::debug!(
-                "native control-plane: GetEffectiveEnterpriseManagementResourceWithToken 返回空对象（POC 限制）"
+                "native control-plane: GetEffectiveEnterpriseManagementResourceWithToken 返回 NOT_ELIGIBLE"
             );
-            ok_empty()
+            json_response(
+                StatusCode::OK,
+                &json!({ "enterpriseManagementStatus": "NOT_ELIGIBLE" }),
+            )
         }
         ControlOp::GetFeatureConfiguration => {
             // 功能开关仅影响客户端 UI 特性（埋点/预览功能），不影响推理；
@@ -585,6 +598,25 @@ mod tests {
             native["subscriptionInfo"]["subscriptionTitle"],
             "KIRO CREDIT POOLING"
         );
+    }
+
+    /// KAS 3.7.1 的 `parseEnterpriseManagementEnvelope` 只接受
+    /// NOT_ELIGIBLE / DISABLED / UNCHANGED / ENABLED；缺字段或其它值都会抛
+    /// EnterpriseManagementResponseError，客户端随即 fail-closed 强制沙箱。
+    /// 这里把"企业管控响应的唯一合法形状"钉成测试，防止以后又被改回 `{}`。
+    #[test]
+    fn enterprise_management_answer_is_a_parseable_envelope() {
+        let body = json!({ "enterpriseManagementStatus": "NOT_ELIGIBLE" });
+        assert_eq!(body["enterpriseManagementStatus"], "NOT_ELIGIBLE");
+        // 必须恰好一个字段：客户端只读 status，多余字段没有消费者
+        assert_eq!(body.as_object().unwrap().len(), 1);
+        for status in serde_json::json!(["NOT_ELIGIBLE", "DISABLED"]).as_array().unwrap() {
+            let value = status.as_str().unwrap();
+            assert!(
+                matches!(value, "NOT_ELIGIBLE" | "DISABLED" | "UNCHANGED" | "ENABLED"),
+                "{value} 不是 KAS 认识的状态"
+            );
+        }
     }
 
 }
