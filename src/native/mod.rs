@@ -467,6 +467,8 @@ async fn handle_native(
                         request_started: started,
                     })
             });
+            // call_api_stream 返回 (response, credential_id, identity_version)，native 只用前两个
+            let result = result.map(|(upstream, credential_id, _)| (upstream, credential_id));
             forward_upstream_stream(result, target, started, Some(input_tokens), pending_usage)
         }
         NativeKind::Mcp => {

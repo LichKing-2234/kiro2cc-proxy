@@ -19,6 +19,8 @@ fn mock_usage(limit: f64, used: f64, next_reset: Option<f64>) -> UsageLimitsResp
         user_info: None,
         overage_configuration: None,
         usage_breakdown_list: vec![UsageBreakdown {
+            dimension_type: None,
+            display_name_plural: None,
             resource_type: Some("CREDIT".to_string()),
             display_name: None,
             currency: None,

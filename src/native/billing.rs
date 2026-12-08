@@ -428,6 +428,8 @@ impl UsageRecording {
                 thinking_token_count: None,
                 is_stream: Some(true),
                 user_agent: config.user_agent,
+                // /native 入站是 Kiro CLI 的原生 AWS JSON 协议，与 Anthropic/OpenAI 兼容链路区分开
+                protocol: Some("native".to_string()),
             },
         );
         tracing::debug!(

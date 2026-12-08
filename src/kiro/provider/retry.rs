@@ -299,7 +299,7 @@ impl KiroProvider {
             let failure_headers = response.headers().clone();
             let body = response.text().await.unwrap_or_default();
 
-            // 402（IDE 形态）/ 400（cliProtocol 形态）且额度用尽：禁用账号并故障转移
+            // 额度已用尽（402，或原生 runtime 的 400 + MONTHLY_REQUEST_COUNT）：禁用账号并故障转移
             if Self::is_quota_exhausted_response(status.as_u16(), &body) {
                 tracing::warn!(
                     "API 请求失败（额度已用尽，禁用账号并切换，尝试 {}/{}）: {} {}",

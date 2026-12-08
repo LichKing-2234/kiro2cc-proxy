@@ -194,7 +194,7 @@ impl KiroProvider {
             // 失败响应
             let body = response.text().await.unwrap_or_default();
 
-            // 402（IDE 形态）/ 400（cliProtocol 形态）额度用尽
+            // 额度已用尽（402，或原生 runtime 的 400 + MONTHLY_REQUEST_COUNT）
             if Self::is_quota_exhausted_response(status.as_u16(), &body) {
                 let has_available = self.token_manager.report_quota_exhausted(ctx.id);
                 if !has_available {
