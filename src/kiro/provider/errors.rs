@@ -192,6 +192,19 @@ impl KiroProvider {
         true
     }
 
+    /// 是否为「账号月度额度已用尽」的响应。
+    ///
+    /// Kiro 对同一额度错误有两种外层状态码：
+    /// - Anthropic 兼容链路：`402 Payment Required`；
+    /// - 原生 runtime（`/native`，Kiro CLI）：`400 Bad Request` +
+    ///   `{"__type":"...ServiceQuotaExceededException","reason":"MONTHLY_REQUEST_COUNT"}`。
+    ///
+    /// 过去只认 402，原生链路的额度耗尽会落进「400 请求问题、不重试」分支，
+    /// 账号既不会被标记额度耗尽，也不做故障转移（2026-12-08 #7 事故）。
+    pub(crate) fn is_quota_exhausted_response(status: u16, body: &str) -> bool {
+        matches!(status, 400 | 402) && Self::is_monthly_request_limit(body)
+    }
+
     pub(crate) fn is_monthly_request_limit(body: &str) -> bool {
         if body.contains("MONTHLY_REQUEST_COUNT") {
             return true;

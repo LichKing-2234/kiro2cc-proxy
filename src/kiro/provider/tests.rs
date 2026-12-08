@@ -93,6 +93,25 @@ mod tests {
     }
 
     #[test]
+    fn test_is_quota_exhausted_response_accepts_native_runtime_400() {
+        // Kiro 原生 runtime 对月度额度耗尽返回 400，而不是 Anthropic 链路的 402。
+        let body = r#"{"__type":"com.amazon.kiro.runtimeservice#ServiceQuotaExceededException","message":"You have reached the limit.","reason":"MONTHLY_REQUEST_COUNT"}"#;
+        assert!(KiroProvider::is_quota_exhausted_response(400, body));
+        assert!(KiroProvider::is_quota_exhausted_response(402, body));
+    }
+
+    #[test]
+    fn test_is_quota_exhausted_response_rejects_unrelated_errors() {
+        // 普通 400（例如 profileArn 缺失）不能按额度耗尽处理，否则会误禁用账号。
+        let body = r#"{"message":"profileArn is required for this request."}"#;
+        assert!(!KiroProvider::is_quota_exhausted_response(400, body));
+        // 额度错误但状态码不属于 400/402（例如 5xx）时交给常规重试逻辑。
+        let quota = r#"{"reason":"MONTHLY_REQUEST_COUNT"}"#;
+        assert!(!KiroProvider::is_quota_exhausted_response(500, quota));
+        assert!(!KiroProvider::is_quota_exhausted_response(429, quota));
+    }
+
+    #[test]
     fn test_is_profile_arn_required_error_matches_upstream_message() {
         // 真实上游返回体（issue 场景：BuilderId 账号缺 profileArn）
         assert!(KiroProvider::is_profile_arn_required_error(
