@@ -683,6 +683,14 @@ impl MultiTokenManager {
         credentials: &KiroCredentials,
         token: &str,
     ) -> Option<String> {
+        // API Key 凭据在 Kiro 控制面没有 profile 语义，`ListAvailableProfiles`
+        // 会直接 403（`API key authentication is not supported for this operation`）。
+        // 这是预期行为而非故障，直接返回 None，不发起请求也不打警告。
+        if credentials.is_api_key_credential() {
+            tracing::debug!("API Key 凭据跳过 ListAvailableProfiles（控制面不支持该操作）");
+            return None;
+        }
+
         // KAM 用 OIDC 的 accessToken（即本项目的 sso_access_token）调用；
         // 本项目数据面 token 为 idToken。两者都试，SSO token 优先。
         let mut tokens = Vec::with_capacity(2);

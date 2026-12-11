@@ -143,8 +143,14 @@ async fn resolve_profile_arn(
     {
         return Some(arn.to_string());
     }
+    // API Key 凭据没有 profile 语义，且控制面明确拒绝该操作：
+    // `ListAvailableProfiles` → 403 `API key authentication is not supported for this operation`。
+    // 早退可避免每次客户端拉 profile 列表都打一条 403 警告（KAS 会周期性轮询）。
+    if credentials.is_api_key_credential() {
+        return None;
+    }
     // social / idc(IdC/BuilderId) 账号使用 Kiro IDE 同款固定/占位 ARN；
-    // API Key 账号没有 profile 语义（fallback 返回 None），保持缺失。
+    // external_idp 与未知类型保持缺失，走下面的真实发现。
     if let Some(arn) = fallback_profile_arn_value(credentials) {
         return Some(arn.to_string());
     }
@@ -403,6 +409,34 @@ pub(crate) fn days_until_reset(next_date_reset: Option<f64>, now_epoch_secs: f64
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn resolve_profile_arn_short_circuits_for_api_key_credentials() {
+        // API Key 凭据在控制面没有 profile 语义：`ListAvailableProfiles` 会 403
+        // （`API key authentication is not supported for this operation`）。
+        // 这里必须直接返回 None，不能发起上游请求（否则 KAS 轮询会刷屏告警）。
+        use crate::kiro::model::credentials::KiroCredentials;
+        use crate::kiro::token_manager::MultiTokenManager;
+        use crate::model::config::Config;
+        use std::sync::Arc;
+
+        let creds = KiroCredentials {
+            auth_method: Some("api_key".to_string()),
+            kiro_api_key: Some("ksk_test".to_string()),
+            ..Default::default()
+        };
+        let tm = MultiTokenManager::new(Config::default(), vec![creds.clone()], None, None, false)
+            .unwrap();
+        let provider = KiroProvider::new(Arc::new(tm));
+
+        let mut credentials = creds.clone();
+        let arn = resolve_profile_arn(&provider, &mut credentials, "ksk_test").await;
+        assert!(arn.is_none(), "API Key 凭据不应触发 profile 发现");
+        assert!(
+            credentials.profile_arn.is_none(),
+            "API Key 凭据不应被写入 profileArn"
+        );
+    }
 
     #[test]
     fn control_ops_parse_from_all_known_service_prefixes() {
