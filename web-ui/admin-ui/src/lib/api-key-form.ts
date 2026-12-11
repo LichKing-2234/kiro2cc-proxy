@@ -184,3 +184,6 @@ export function getInitialEditDuration(key: ApiKeyItem): {
   }
   return { duration: '', unit: 'days' }
 }
+
+/** 额度周期：累计（lifetime）或 CST 自然月（monthly） */
+export type QuotaWindow = 'lifetime' | 'monthly'

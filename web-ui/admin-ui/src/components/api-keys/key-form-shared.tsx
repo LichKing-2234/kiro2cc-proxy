@@ -24,6 +24,7 @@ import {
   type DurationUnit,
   type LimitMode,
   type QuotaUnit,
+  type QuotaWindow,
 } from '@/lib/api-key-form'
 import { localeTag } from '@/lib/locale'
 import type { BalanceResponse, CredentialStatusItem, UsageSummary } from '@/types/api'
@@ -275,6 +276,9 @@ export function KeyQuotaFields({
   usage,
   currentSpendingLimit,
   currentLimitUnit,
+  /** 额度周期：累计 / CST 自然月。未传 prop 时不渲染选择器（保持向后兼容） */
+  quotaWindow,
+  onQuotaWindowChange,
   disabled,
 }: {
   limitUnit: QuotaUnit
@@ -287,6 +291,8 @@ export function KeyQuotaFields({
   usage?: UsageSummary
   currentSpendingLimit?: number | null
   currentLimitUnit?: QuotaUnit
+  quotaWindow?: QuotaWindow
+  onQuotaWindowChange?: (window: QuotaWindow) => void
   disabled?: boolean
 }) {
   const { t } = useTranslation()
@@ -478,6 +484,38 @@ export function KeyQuotaFields({
           </div>
         )}
       </Field>
+
+      {!unlimited && quotaWindow !== undefined && onQuotaWindowChange && (
+        <Field label={t('apiKeys.quotaWindowLabel')}>
+          <div
+            role="radiogroup"
+            aria-label={t('apiKeys.quotaWindowLabel')}
+            className="grid grid-cols-2 gap-1.5"
+          >
+            {(
+              [
+                { key: 'lifetime' as const, label: t('apiKeys.quotaWindowLifetime') },
+                { key: 'monthly' as const, label: t('apiKeys.quotaWindowMonthly') },
+              ]
+            ).map((opt) => {
+              const active = quotaWindow === opt.key
+              return (
+                <button
+                  key={opt.key}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  disabled={disabled}
+                  onClick={() => onQuotaWindowChange(opt.key)}
+                  className={`${PRESET_TILE_BASE} ${active ? PRESET_TILE_ACTIVE : PRESET_TILE_IDLE}`}
+                >
+                  {opt.label}
+                </button>
+              )
+            })}
+          </div>
+        </Field>
+      )}
 
       {unlimited ? (
         <OutcomeBanner tone="brand" icon={InfinityIcon}>

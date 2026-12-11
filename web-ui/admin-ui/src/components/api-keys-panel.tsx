@@ -30,7 +30,7 @@ import { confirmDialog } from '@/components/ui/confirm-dialog'
 import type { ApiKeyItem, UsageSummary } from '@/types/api'
 import { ApiKeysUsageMetrics } from '@/components/api-keys/usage-metrics'
 import { EXPIRING_SOON_MS, ITEMS_PER_PAGE, formatLocalDate, type KeyStatusFilter, type SortBy } from '@/components/api-keys/panel-constants'
-import { getInitialEditDuration, parsePositiveQuota, toDurationDays } from '@/lib/api-key-form'
+import { getInitialEditDuration, parsePositiveQuota, toDurationDays, type QuotaWindow } from '@/lib/api-key-form'
 
 interface ApiKeysPanelProps {
   onViewDetail: (key: ApiKeyItem) => void
@@ -45,6 +45,7 @@ export function ApiKeysPanel({ onViewDetail }: ApiKeysPanelProps) {
   const [newDuration, setNewDuration] = useState<number | null | ''>(1) // 数值，null 表示永不过期
   const [newDurationUnit, setNewDurationUnit] = useState<'days' | 'hours'>('days')
   const [newSpendingLimitInput, setNewSpendingLimitInput] = useState('100')
+  const [newQuotaWindow, setNewQuotaWindow] = useState<QuotaWindow>('lifetime')
   const [newLimitUnit, setNewLimitUnit] = useState<'usd' | 'credits'>('usd')
   /** 是否选择"无限额度"，默认开启（不限制消费额度） */
   const [newUnlimited, setNewUnlimited] = useState(true)
@@ -58,6 +59,7 @@ export function ApiKeysPanel({ onViewDetail }: ApiKeysPanelProps) {
   const [editDurationUnit, setEditDurationUnit] = useState<'days' | 'hours'>('days')
   const [editBoundCredentialIds, setEditBoundCredentialIds] = useState<number[]>([])
   const [editSpendingLimitInput, setEditSpendingLimitInput] = useState('100')
+  const [editQuotaWindow, setEditQuotaWindow] = useState<QuotaWindow>('lifetime')
   const [editLimitUnit, setEditLimitUnit] = useState<'usd' | 'credits'>('usd')
   const [editUnlimited, setEditUnlimited] = useState(false)
   const [copiedId, setCopiedId] = useState<number | null>(null)
@@ -246,7 +248,11 @@ export function ApiKeysPanel({ onViewDetail }: ApiKeysPanelProps) {
           ? typeof newDuration === 'number'
             ? { durationDays: toDurationDays(newDuration, newDurationUnit) }
             : {}
-          : { spendingLimit: newUnlimited ? null : parsedQuota, limitUnit: newLimitUnit }),
+          : {
+              spendingLimit: newUnlimited ? null : parsedQuota,
+              limitUnit: newLimitUnit,
+              quotaWindow: newQuotaWindow,
+            }),
         boundCredentialIds: newBoundCredentialIds.length > 0 ? newBoundCredentialIds : null,
       },
       {
@@ -262,6 +268,7 @@ export function ApiKeysPanel({ onViewDetail }: ApiKeysPanelProps) {
           setNewSpendingLimitInput('100')
           setNewLimitUnit('usd')
           setNewUnlimited(true)
+          setNewQuotaWindow('lifetime')
           setNewBoundCredentialIds([])
         },
         onError: (err) => toast.error(t('apiKeys.toastCreateFailed', { message: extractErrorMessage(err) })),
@@ -295,6 +302,7 @@ export function ApiKeysPanel({ onViewDetail }: ApiKeysPanelProps) {
       if (!editUnlimited && parsedQuota === null) return
       data.spendingLimit = editUnlimited ? null : parsedQuota
       data.limitUnit = editLimitUnit
+      data.quotaWindow = editQuotaWindow
       data.expiresAt = null // 清除过期时间
       data.durationDays = null // 清除懒激活
     }
@@ -346,11 +354,13 @@ export function ApiKeysPanel({ onViewDetail }: ApiKeysPanelProps) {
       setEditUnlimited(false)
       setEditSpendingLimitInput(String(key.spendingLimit))
       setEditLimitUnit(key.limitUnit ?? 'usd')
+      setEditQuotaWindow(key.quotaWindow ?? 'lifetime')
     } else {
       setEditMode('date')
       setEditUnlimited(false)
       setEditSpendingLimitInput('100')
       setEditLimitUnit(key.limitUnit ?? 'usd')
+      setEditQuotaWindow(key.quotaWindow ?? 'lifetime')
     }
     setEditBoundCredentialIds(key.boundCredentialIds ?? [])
   }
@@ -845,6 +855,8 @@ export function ApiKeysPanel({ onViewDetail }: ApiKeysPanelProps) {
         newDurationUnit={newDurationUnit}
         setNewDurationUnit={setNewDurationUnit}
         newSpendingLimitInput={newSpendingLimitInput}
+        newQuotaWindow={newQuotaWindow}
+        setNewQuotaWindow={setNewQuotaWindow}
         setNewSpendingLimitInput={setNewSpendingLimitInput}
         newLimitUnit={newLimitUnit}
         setNewLimitUnit={setNewLimitUnit}
@@ -889,6 +901,8 @@ export function ApiKeysPanel({ onViewDetail }: ApiKeysPanelProps) {
         editBoundCredentialIds={editBoundCredentialIds}
         setEditBoundCredentialIds={setEditBoundCredentialIds}
         editSpendingLimitInput={editSpendingLimitInput}
+        editQuotaWindow={editQuotaWindow}
+        setEditQuotaWindow={setEditQuotaWindow}
         setEditSpendingLimitInput={setEditSpendingLimitInput}
         editLimitUnit={editLimitUnit}
         setEditLimitUnit={setEditLimitUnit}
