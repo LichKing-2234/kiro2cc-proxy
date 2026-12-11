@@ -817,6 +817,7 @@ export function ApiKeysPanel({ onViewDetail }: ApiKeysPanelProps) {
             statusTitle={statusTitleOf(apiKey)}
             expiringInDays={expiringInDaysOf(apiKey)}
             usage={usageMap.get(apiKey.id)}
+            monthUsage={monthUsageOf(apiKey.id)}
             rpm={rpmData?.byApiKey?.[String(apiKey.id)] ?? 0}
             bound={boundOf(apiKey)}
             selected={selectedIds.has(apiKey.id)}
