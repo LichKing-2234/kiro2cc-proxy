@@ -14,6 +14,7 @@ mod kiro;
 mod log_capture;
 mod logging;
 mod model;
+mod native;
 mod openai;
 #[cfg(test)]
 mod perf_bench;
@@ -302,8 +303,8 @@ async fn main() {
     });
     let codex_task = codex_service.start_maintenance(shutdown_rx.clone());
 
-    // 用 Arc 共享：Admin「测试连接」探针必须与 /v1 链路复用同一 provider
-    // （并发信号量与端点级 429 桶状态），因此先包装再分别交给两边
+    // 用 Arc 共享：Anthropic/OpenAI 与 /native 路由、Admin「测试连接」探针
+    // 必须共用同一 provider 实例（账号池、并发信号量与端点级 429 桶状态）。
     let kiro_provider = std::sync::Arc::new(
         KiroProvider::with_proxy(token_manager.clone(), proxy_config.clone())
             .with_rpm_tracker(rpm_tracker.clone())
@@ -531,6 +532,14 @@ async fn main() {
         anthropic_app
     };
 
+    // 原生 Kiro 直通入口：与 Anthropic/OpenAI/Admin 共用同一端口与 provider，
+    // 但路由/状态独立（不改动既有协议行为）。sub2api 原生转发层调用 POST /native。
+    let app = app.merge(native::create_router(
+        kiro_provider.clone(),
+        api_key_manager.clone(),
+        usage_tracker.clone(),
+    ));
+
     // 启动服务器
     let addr = format!("{}:{}", config.host, config.port);
     tracing::info!("启动 Anthropic API 端点: {}", addr);
@@ -540,6 +549,7 @@ async fn main() {
     tracing::info!("  POST /v1/messages/count_tokens");
     tracing::info!("  POST /v1/chat/completions  (OpenAI 兼容)");
     tracing::info!("  POST /v1/responses         (OpenAI 兼容 / Codex CLI)");
+    tracing::info!("  POST /native               (Kiro 原生协议直通，x-amz-target 分发)");
     if admin_key_valid {
         tracing::info!("Admin API:");
         tracing::info!("  GET  /api/admin/credentials");

@@ -115,10 +115,10 @@ impl AppState {
         self
     }
 
-    /// 设置 KiroProvider
+    /// 设置 KiroProvider（共享 Arc）。
     ///
-    /// Admin 的「测试连接」探针与 `/v1` 请求链路必须共用同一个 provider 实例，
-    /// 否则并发信号量与端点级 429 桶会各记一套，探针也会绕开全局限流。
+    /// 调用方持有同一个 `Arc<KiroProvider>`：Anthropic/OpenAI 路由、`/native`
+    /// 原生直通路由与 Admin「测试连接」探针必须共用同一账号池、并发信号量与限流状态。
     pub fn with_kiro_provider_arc(mut self, provider: Arc<KiroProvider>) -> Self {
         self.kiro_provider = Some(provider);
         self

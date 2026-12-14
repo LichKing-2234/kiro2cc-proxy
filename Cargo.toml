@@ -16,7 +16,7 @@ hyper-util = { version = "0.1", features = ["server-auto", "tokio"] }
 tower-service = "0.3"
 tokio-util = { version = "0.7", features = ["rt"] }
 tokio = { version = "1.0", features = ["full"] }
-reqwest = { version = "0.12", features = ["stream", "json", "socks", "rustls-tls", "rustls-tls-native-roots", "gzip", "deflate", "brotli"] }
+reqwest = { version = "0.12", default-features = false, features = ["stream", "json", "socks", "rustls-tls", "rustls-tls-native-roots", "http2", "gzip", "deflate", "brotli"] }
 serde = { version = "1.0", features = ["derive", "rc"] }
 serde_json = "1.0"
 tracing = "0.1"
