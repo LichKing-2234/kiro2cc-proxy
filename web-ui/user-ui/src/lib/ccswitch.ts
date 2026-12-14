@@ -32,7 +32,11 @@ const USAGE_SCRIPT = `({
   extractor: function (response) {
     var d = typeof response === "string" ? JSON.parse(response) : response;
     var isCredits = d.limitUnit === "credits";
-    var used = isCredits ? (d.totalCredits || 0) : (d.totalCost || 0);
+    // 月度额度 Key 的额度是按当月算的，余额必须用当月用量，否则会显示成「已超支」
+    var monthly = d.quotaWindow === "monthly";
+    var used = monthly
+      ? (isCredits ? (d.monthCredits || 0) : (d.monthCost || 0))
+      : (isCredits ? (d.totalCredits || 0) : (d.totalCost || 0));
     var limit = d.spendingLimit;
     return {
       isValid: true,

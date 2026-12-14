@@ -8,6 +8,8 @@ export interface LoginResponse {
   name: string
   spendingLimit: number | null
   limitUnit: 'usd' | 'credits'
+  /** 额度周期：lifetime（累计）| monthly（CST 自然月） */
+  quotaWindow: 'lifetime' | 'monthly'
   totalCost: number
   totalCredits: number
   expiresAt: string | null
@@ -28,6 +30,7 @@ export interface UsageResponse {
   name: string
   spendingLimit: number | null
   limitUnit: 'usd' | 'credits'
+  quotaWindow: 'lifetime' | 'monthly'
   expiresAt: string | null
   durationDays: number | null
   activatedAt: string | null
@@ -37,6 +40,24 @@ export interface UsageResponse {
   totalCost: number
   totalCredits: number
   byModel: ModelUsage[]
+  /** 当月（CST）`YYYY-MM` 及当月用量；月度额度 Key 的额度判断以此为准 */
+  month: string
+  monthRequests: number
+  monthCost: number
+  monthCredits: number
+  monthCreditsSaved: number
+}
+
+/** 单个 Key 按 CST 日期的用量（`GET /api/user/usage/daily`） */
+export interface KeyDailyUsage {
+  date: string
+  requests: number
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  cost: number
+  credits: number
+  creditsSaved: number
 }
 
 export interface UsageRecordItem {

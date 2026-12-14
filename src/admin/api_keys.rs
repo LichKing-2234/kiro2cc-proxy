@@ -55,15 +55,19 @@ pub async fn create_api_key(
         return (StatusCode::SERVICE_UNAVAILABLE, Json(error)).into_response();
     };
 
+    // 显式 null = 不限额度，不能落进默认月度策略
+    let allow_default_quota = !matches!(payload.spending_limit, Some(None));
     let manager = manager.clone();
     match tokio::task::spawn_blocking(move || {
         manager.create(
             payload.name,
             payload.expires_at,
-            payload.spending_limit,
+            payload.spending_limit.flatten(),
             payload.limit_unit,
+            payload.quota_window,
             payload.duration_days,
             payload.bound_credential_ids,
+            allow_default_quota,
         )
     })
     .await
@@ -104,6 +108,7 @@ pub async fn update_api_key(
             payload.expires_at,
             payload.spending_limit,
             payload.limit_unit,
+            payload.quota_window,
             payload.duration_days,
             payload.bound_credential_ids,
         )
@@ -196,6 +201,30 @@ pub async fn get_key_usage_range(
         let error = AdminErrorResponse::internal_error("用量追踪未启用");
         return (StatusCode::SERVICE_UNAVAILABLE, Json(error)).into_response();
     };
+    // Explicit CST dates win over the `days` preset so callers can ask for the
+    // exact window they render; invalid input is rejected instead of clamped.
+    if let (Some(start), Some(end)) = (params.get("start"), params.get("end")) {
+        for value in [start, end] {
+            let Ok(date) = chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d") else {
+                let error = AdminErrorResponse::invalid_request("start/end must be YYYY-MM-DD");
+                return (StatusCode::BAD_REQUEST, Json(error)).into_response();
+            };
+            if date
+                > chrono::Utc::now()
+                    .with_timezone(&chrono::FixedOffset::east_opt(8 * 3600).unwrap())
+                    .date_naive()
+            {
+                let error =
+                    AdminErrorResponse::invalid_request("start/end cannot be in the future");
+                return (StatusCode::BAD_REQUEST, Json(error)).into_response();
+            }
+        }
+        if start > end {
+            let error = AdminErrorResponse::invalid_request("start must not be after end");
+            return (StatusCode::BAD_REQUEST, Json(error)).into_response();
+        }
+        return Json(tracker.get_range_summary_for_key_between(id, start, end)).into_response();
+    }
     let days = match params.get("days").map(|s| s.trim()) {
         None | Some("") => 30,
         Some(v) => match v.parse::<u64>() {
@@ -541,6 +570,44 @@ pub async fn get_usage_by_model(
     Json(tracker.get_model_summaries_filtered(range, filter)).into_response()
 }
 
+/// GET /api/admin/usage/by-key?from=YYYY-MM-DD&to=YYYY-MM-DD&credential_id=2
+/// 按 API Key 聚合的全量用量（日汇总口径）。
+///
+/// 是 `usage/by-model` 的镜像维度：后者回答「某个 Key 用了哪些模型」，
+/// 这里回答「这段时间每个 Key 各用了多少」。from/to 同 `by-model` 一样须
+/// 同时给出或同时省略；`api_key_id` 过滤在这里没意义（会把结果集裁成一行），
+/// 故只接受 `credential_id`。
+pub async fn get_usage_by_key(
+    State(state): State<AdminState>,
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> impl IntoResponse {
+    let Some(tracker) = &state.usage_tracker else {
+        let error = AdminErrorResponse::internal_error("用量追踪未启用");
+        return (StatusCode::SERVICE_UNAVAILABLE, Json(error)).into_response();
+    };
+    let range = if params.contains_key("from") || params.contains_key("to") {
+        match parse_cst_date_range(&params) {
+            Ok(r) => Some(r),
+            Err(message) => return bad_request(message),
+        }
+    } else {
+        None
+    };
+    let mut filter = match parse_usage_filter(&params) {
+        Ok(f) => f,
+        Err(message) => return bad_request(message),
+    };
+    // 按 Key 分组时再按单个 Key 过滤只会剩一行，直接忽略，避免调用方误用后得到空/单行结果
+    filter.api_key_id = None;
+
+    let labels: std::collections::HashMap<u32, String> = state
+        .api_key_manager
+        .as_ref()
+        .map(|m| m.list().into_iter().map(|k| (k.id, k.name)).collect())
+        .unwrap_or_default();
+    Json(tracker.get_key_summaries_filtered(range, filter, &labels)).into_response()
+}
+
 /// 400 响应（invalid_request）
 fn bad_request(message: &str) -> Response {
     let error = AdminErrorResponse::invalid_request(message);
@@ -858,7 +925,7 @@ mod tests {
         use crate::model::api_key::{ApiKey, ApiKeyAuthResult, ApiKeyManager};
         let guard = TempDirGuard::new();
         let path = guard.0.join("keys.json");
-        let mut original = ApiKey::new(1, "old".into(), None, None, "usd".into(), Some(1.0), None);
+        let mut original = ApiKey::new(1, "old".into(), None, None, "usd".into(), "lifetime".into(), Some(1.0), None);
         // ApiKey::new 创建即激活会按有效期重算到期时间，这里显式改写为极限值以触发续期溢出
         original.activated_at = Some(chrono::Utc::now());
         original.expires_at = Some(chrono::DateTime::<chrono::Utc>::MAX_UTC);

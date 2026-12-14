@@ -51,6 +51,7 @@ import {
   getRpm,
   getAuthKeys,
   setAuthKeys,
+  getKeyUsageRange,
   getKeyUsageRecords,
   getCredentialUsageRecords,
   getCredentialUsageSummary,
@@ -59,6 +60,7 @@ import {
   getDailyUsage,
   getDailyUsageRecords,
   getUsageRecordsByRange,
+  getUsageByKey,
   getUsageByModel,
   getThrottleLogs,
   getFailureLogs,
@@ -499,6 +501,19 @@ export function useResetKeyUsage() {
 }
 
 // 查询单个 API Key 的分页原始记录
+/** 单个 Key 的区间用量（days 预设或显式 start/end），日汇总口径 */
+export function useKeyUsageRange(
+  id: number,
+  params: { days?: number; start?: string; end?: string },
+  enabled = true
+) {
+  return useQuery({
+    queryKey: ['keyUsageRange', id, params],
+    queryFn: () => getKeyUsageRange(id, params),
+    enabled: enabled && id > 0,
+  })
+}
+
 export function useKeyUsageRecords(id: number, page: number, pageSize = 50) {
   return useQuery({
     queryKey: ['apiKeyUsageRecords', id, page, pageSize],
@@ -738,6 +753,16 @@ export function useUsageRecordsByRange(
     queryKey: ['usageRecordsByRange', from, to, page, pageSize, apiKeyId, credentialId],
     queryFn: () => getUsageRecordsByRange(from, to, page, pageSize, { apiKeyId, credentialId }),
     enabled: !!from && !!to,
+  })
+}
+
+export function useUsageByKey(from?: string, to?: string, filter?: UsageLogFilter) {
+  const credentialId = filter?.credentialId ?? null
+  return useQuery({
+    queryKey: ['usageByKey', from ?? null, to ?? null, credentialId],
+    queryFn: () => getUsageByKey(from, to, { credentialId }),
+    placeholderData: keepPreviousData,
+    refetchInterval: 60000,
   })
 }
 

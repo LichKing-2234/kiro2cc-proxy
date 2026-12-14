@@ -750,6 +750,8 @@ Kiro 上游的 4 个接入端点（`ide` / `runtime` / `codewhisperer` / `amazon
 | `redactSecrets` | 否 | `false` | 密钥脱敏（所有客户端）：`true` 时请求发往上游前，把私钥、API Key、Token（JWT / Bearer）、密码赋值与 URL 内嵌凭据替换为确定性占位符 `{{KIND_xxxxxxxx}}`，响应（含流式文本、thinking、工具调用参数）自动还原。同一原文始终得到同一占位符，不影响 prompt cache；原文只保存在内存，占位符密钥落在配置目录 `redact.key`。引擎不可用时返回 503，绝不原样转发。仅处理 `system` 与 `messages`，WebSearch 桥接路径不还原 |
 | `redactPersonal` | 否 | `false` | 个人信息脱敏：机制同上，覆盖邮箱、身份证号（校验位通过）、银行卡号（Luhn 通过）。两个开关均可通过环境变量 `REDACT_SECRETS` / `REDACT_PERSONAL` 覆盖 |
 | `credentialKeepAliveHours` | 否 | `72` | 账号保活间隔（小时）。账号保活**始终开启、没有开关**：后台定期刷新长期闲置的账号（含被禁用、备用优先级的账号），让 refreshToken 保持活跃，并把轮换后的新 refreshToken 写回账号文件。账号距上次刷新超过该时间才会被保活，低于 24 按 24 处理；账号之间随机错开 30~120 秒、每小时最多处理 5 个，失败不重试，已被服务端撤销的账号会跳过。**只能缓解因闲置导致的过期，无法延长服务端的绝对会话时限（如 IAM Identity Center 的 90 天）。** 可用环境变量 `CREDENTIAL_KEEP_ALIVE_HOURS` 覆盖 |
+| `monthlyQuotaCredits` | 否 | 未设置 | 新建 API Key 的默认月度额度（credits）。设置后：**名称以 `monthlyQuotaKeyPrefix` 开头的 Key**（默认 `sub2api-`，即 kiro-native-gateway 自动建的 `sub2api-<user_id>-<identity>` 系列）在创建时自动带上 `spendingLimit=<本值>` / `limitUnit=credits` / `quotaWindow=monthly`；进程启动时还会对所有**已存在的**同前缀 Key 幂等套用一次（已符合的 Key 不写盘）。手工建的 Key（如 `claude`、`agent`）不受影响。可用环境变量 `MONTHLY_QUOTA_CREDITS` 覆盖 |
+| `monthlyQuotaKeyPrefix` | 否 | `sub2api-` | 套用 `monthlyQuotaCredits` 的 Key 名前缀。可用环境变量 `MONTHLY_QUOTA_KEY_PREFIX` 覆盖 |
 | `debugLogs` | 否 | `false` | DEBUG 日志开关：`true` 时控制台、日志文件（`logFile`）与 Admin「查看日志」页三处同步输出 DEBUG 级别事件，可在 Admin 设置页热切换（无需重启）并写回 config.json；关闭后停止捕获新的 DEBUG，已捕获的记录保留。注意该开关返回/保存的是开关状态而非实际生效档位：设置 `RUST_LOG` 环境变量时，其指令仍优先（开关仅在 `RUST_LOG` 基础上追加全局 `debug` 指令，target 定向指令不受影响）。日志量会显著增加，排障后建议关闭。可用环境变量 `DEBUG_LOGS` 覆盖 |
 
 > **TLS 说明**：如遇到 Token 刷新失败或请求报错，尝试将 `tlsBackend` 改为 `native-tls`。
