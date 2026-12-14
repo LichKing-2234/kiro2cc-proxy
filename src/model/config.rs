@@ -300,9 +300,32 @@ pub struct Config {
     #[serde(default)]
     pub debug_logs: bool,
 
+    /// **新建** Key 的默认月度额度（credits），None = 不设默认额度（旧行为）
+    ///
+    /// `POST /api/admin/api-keys` 未显式传 `spendingLimit` 且名称命中
+    /// `monthly_quota_key_prefix` 时，按本值创建
+    /// `limitUnit=credits` / `quotaWindow=monthly` 的 Key。
+    ///
+    /// 只作用于「新建」，**不会**回改任何已存在的 Key：存量 Key 的额度一律由
+    /// Admin 面板（或 `PUT /api/admin/api-keys/:id`）按需手动设置。
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub monthly_quota_credits: Option<f64>,
+
+    /// 套用上述两个额度的 Key 名前缀，默认 `sub2api-`
+    ///
+    /// 与 kiro-native-gateway 自动建 Key 的命名（`sub2api-<user_id>-<identity>`）对齐：
+    /// 只给「网关自动建的 Key」加额度，不影响管理员手工 Key（如 `claude`、`agent`）。
+    #[serde(default = "default_monthly_quota_key_prefix")]
+    pub monthly_quota_key_prefix: String,
+
     /// 配置文件路径（运行时元数据，不写入 JSON）
     #[serde(skip)]
     config_path: Option<PathBuf>,
+}
+
+fn default_monthly_quota_key_prefix() -> String {
+    "sub2api-".to_string()
 }
 
 fn default_credential_keep_alive_hours() -> u32 {
@@ -400,6 +423,8 @@ impl Default for Config {
             cli_protocol: default_true(),
             log_file: None,
             debug_logs: false,
+            monthly_quota_credits: None,
+            monthly_quota_key_prefix: default_monthly_quota_key_prefix(),
             config_path: None,
         }
     }
@@ -586,6 +611,24 @@ impl Config {
             && let Ok(n) = v.parse::<u32>()
         {
             self.write_chunking_max_lines = n;
+        }
+        // 新建 Key 的默认月度额度（Helm 注入）；解析失败保留配置文件里的值，
+        // 不让容器起不来。空串 = 显式关闭默认额度。
+        if let Ok(raw) = env::var("MONTHLY_QUOTA_CREDITS") {
+            let raw = raw.trim();
+            if raw.is_empty() {
+                self.monthly_quota_credits = None;
+            } else {
+                match raw.parse::<f64>() {
+                    Ok(n) if n.is_finite() && n > 0.0 => self.monthly_quota_credits = Some(n),
+                    _ => tracing::warn!("MONTHLY_QUOTA_CREDITS 非法（需为正数），已忽略: {raw}"),
+                }
+            }
+        }
+        if let Ok(v) = env::var("MONTHLY_QUOTA_KEY_PREFIX")
+            && !v.trim().is_empty()
+        {
+            self.monthly_quota_key_prefix = v.trim().to_string();
         }
 
         // CacheSimulationConfig 嵌套字段覆盖

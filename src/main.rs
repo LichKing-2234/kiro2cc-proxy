@@ -364,6 +364,14 @@ async fn main() {
         codex_service
             .store
             .seed_id_counter_at_least(max_bound_codex_id);
+        // 新建 Key 的默认月度额度：命中 `monthlyQuotaKeyPrefix` 的 Key 在创建时
+        // 自动带 `spendingLimit=<credits> / limitUnit=credits / quotaWindow=monthly`。
+        // 只影响新建；已存在的 Key 额度不在这里改动（由 Admin 面板手动设置）。
+        if let Some(limit) = config.monthly_quota_credits {
+            let prefix = config.monthly_quota_key_prefix.clone();
+            manager.set_create_quota_default(Some(limit), &prefix);
+            tracing::info!("新建 Key 默认额度已启用：{prefix}* → {limit} credits/月");
+        }
 
         tracing::info!("API Key 多用户管理已启用");
         (Some(manager), Some(tracker))

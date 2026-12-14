@@ -7,7 +7,9 @@ use axum::{
 };
 
 use super::{
-    handlers::{download_usage_records, get_geo_batch, get_usage, get_usage_records, login},
+    handlers::{
+        download_usage_records, get_daily_usage, get_geo_batch, get_usage, get_usage_records, login,
+    },
     middleware::{UserState, user_auth_middleware},
 };
 
@@ -23,6 +25,7 @@ pub fn create_user_router(state: UserState) -> Router {
         .route("/usage", get(get_usage))
         .route("/usage/records", get(get_usage_records))
         .route("/usage/records/download", get(download_usage_records))
+        .route("/usage/daily", get(get_daily_usage))
         .route("/geo/batch", get(get_geo_batch))
         .layer(middleware::from_fn_with_state(
             state.clone(),

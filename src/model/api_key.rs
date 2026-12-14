@@ -95,6 +95,14 @@ pub struct ApiKey {
     /// 额度计量单位（"usd" | "credits"），默认 "usd" 保持向后兼容
     #[serde(default = "default_limit_unit")]
     pub limit_unit: String,
+    /// 额度周期（"lifetime" | "monthly"），默认 "lifetime" 保持向后兼容
+    ///
+    /// - `lifetime`：`spending_limit` 对比该 Key 的全部历史累计（旧行为）
+    /// - `monthly`：只对比 CST（UTC+8）当前自然月的累计，跨月自动从零开始
+    ///
+    /// 月度额度依赖日汇总（`api_key_daily_usage.json`），不依赖会被裁剪的明细。
+    #[serde(default = "default_quota_window")]
+    pub quota_window: String,
     /// 有效期天数（创建即起算）
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -121,6 +129,24 @@ fn default_limit_unit() -> String {
     "usd".to_string()
 }
 
+fn default_quota_window() -> String {
+    QUOTA_WINDOW_LIFETIME.to_string()
+}
+
+/// 额度周期：累计（旧行为）
+pub const QUOTA_WINDOW_LIFETIME: &str = "lifetime";
+/// 额度周期：自然月（CST）
+pub const QUOTA_WINDOW_MONTHLY: &str = "monthly";
+
+/// 归一化额度周期：仅 `monthly` 生效，其他值（含空串/大小写变体）一律回退累计
+pub fn normalize_quota_window(raw: &str) -> &'static str {
+    if raw.eq_ignore_ascii_case(QUOTA_WINDOW_MONTHLY) {
+        QUOTA_WINDOW_MONTHLY
+    } else {
+        QUOTA_WINDOW_LIFETIME
+    }
+}
+
 impl ApiKey {
     /// 生成新的 API Key
     #[allow(clippy::too_many_arguments)]
@@ -130,6 +156,7 @@ impl ApiKey {
         expires_at: Option<DateTime<Utc>>,
         spending_limit: Option<f64>,
         limit_unit: String,
+        quota_window: String,
         duration_days: Option<f64>,
         bound_credential_ids: Option<Vec<u64>>,
     ) -> Self {
@@ -142,6 +169,7 @@ impl ApiKey {
             expires_at,
             spending_limit,
             limit_unit,
+            quota_window: normalize_quota_window(&quota_window).to_string(),
             duration_days,
             activated_at: None,
             bound_credential_ids,
@@ -204,6 +232,7 @@ pub enum ApiKeyAuthResult {
         name: Arc<str>,
         spending_limit: Option<f64>,
         limit_unit: Arc<str>,
+        quota_window: String,
         bound_credential_ids: Option<Vec<u64>>,
         bound_codex_ids: Option<Vec<u64>>,
     },
@@ -350,6 +379,11 @@ pub struct ApiKeyManager {
     file_path: PathBuf,
     /// 所有 key 变更和 ID 预留共用此锁，锁内记录已提交或从历史中恢复的最大 ID。
     save_lock: Mutex<u32>,
+    /// 新建 Key 的默认月度额度（credits）与生效前缀，见 `Config::monthly_quota_credits`
+    ///
+    /// 仅对名称以 `prefix` 开头且调用方未显式指定 `spending_limit` 的 Key 生效，
+    /// 管理员手工建的白名单 Key 不会被动加额度。
+    create_quota_default: RwLock<Option<(f64, String)>>,
 }
 
 impl ApiKeyManager {
@@ -384,6 +418,7 @@ impl ApiKeyManager {
             store: RwLock::new(KeyStore::from_vec(keys)),
             file_path: path,
             save_lock: Mutex::new(seed),
+            create_quota_default: RwLock::new(None),
         };
 
         // 无条件落盘，自愈缺失/损坏的计数器文件（存量部署首次运行即走此路径）
@@ -476,6 +511,7 @@ impl ApiKeyManager {
                         name: Arc::clone(&meta.name),
                         spending_limit: api_key.spending_limit,
                         limit_unit: Arc::clone(&meta.limit_unit),
+                        quota_window: normalize_quota_window(&api_key.quota_window).to_string(),
                         bound_credential_ids: api_key.bound_credential_ids.clone(),
                         bound_codex_ids: api_key.bound_codex_ids.clone(),
                     }
@@ -495,6 +531,7 @@ impl ApiKeyManager {
                 name: Arc::clone(&meta.name),
                 spending_limit: api_key.spending_limit,
                 limit_unit: Arc::clone(&meta.limit_unit),
+                quota_window: normalize_quota_window(&api_key.quota_window).to_string(),
                 bound_credential_ids: api_key.bound_credential_ids.clone(),
                 bound_codex_ids: api_key.bound_codex_ids.clone(),
             },
@@ -520,11 +557,33 @@ impl ApiKeyManager {
         expires_at: Option<DateTime<Utc>>,
         spending_limit: Option<f64>,
         limit_unit: Option<String>,
+        quota_window: Option<String>,
         duration_days: Option<f64>,
         bound_credential_ids: Option<Vec<u64>>,
         bound_codex_ids: Option<Vec<u64>>,
+        allow_default_quota: bool,
     ) -> anyhow::Result<ApiKey> {
         validate_api_key_params(duration_days, spending_limit, limit_unit.as_deref())?;
+
+        // 未显式给额度、且名称命中默认策略前缀时，套用「每月 N credits」
+        // （kiro-native-gateway 自动建的 sub2api-* Key 走这条路径）。
+        // `allow_default_quota=false` 用于管理员显式选择「不限额度」的场景。
+        let default_quota = self
+            .create_quota_default
+            .read()
+            .clone()
+            .filter(|(_, prefix)| name.starts_with(prefix))
+            .filter(|_| spending_limit.is_none())
+            .filter(|_| allow_default_quota);
+        let (spending_limit, limit_unit, quota_window) = match default_quota {
+            Some((limit, _)) => (
+                Some(limit),
+                Some("credits".to_string()),
+                Some(QUOTA_WINDOW_MONTHLY.to_string()),
+            ),
+            None => (spending_limit, limit_unit, quota_window),
+        };
+
         let mut counter = self.save_lock.lock();
         let next_id = counter
             .checked_add(1)
@@ -536,6 +595,7 @@ impl ApiKeyManager {
             expires_at,
             spending_limit,
             limit_unit.unwrap_or_else(default_limit_unit),
+            quota_window.unwrap_or_else(default_quota_window),
             duration_days,
             bound_credential_ids,
         );
@@ -557,6 +617,7 @@ impl ApiKeyManager {
         expires_at: Option<Option<DateTime<Utc>>>,
         spending_limit: Option<Option<f64>>,
         limit_unit: Option<String>,
+        quota_window: Option<String>,
         duration_days: Option<Option<f64>>,
         bound_credential_ids: Option<Option<Vec<u64>>>,
         bound_codex_ids: Option<Option<Vec<u64>>>,
@@ -587,6 +648,9 @@ impl ApiKeyManager {
         }
         if let Some(limit_unit) = limit_unit {
             api_key.limit_unit = limit_unit;
+        }
+        if let Some(quota_window) = quota_window {
+            api_key.quota_window = normalize_quota_window(&quota_window).to_string();
         }
         if let Some(duration_days) = duration_days {
             match duration_days {
@@ -656,6 +720,14 @@ impl ApiKeyManager {
         self.save_snapshot(store.keys.iter().filter(|k| k.id != id))?;
         Ok(RwLockUpgradableReadGuard::upgrade(store).remove_by_id(id))
     }
+
+    /// 设置新建 Key 的默认月度额度（`limit` credits/月，仅作用于名称以 `prefix` 开头的 Key）
+    pub fn set_create_quota_default(&self, limit: Option<f64>, prefix: &str) {
+        let value = limit
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .map(|v| (v, prefix.to_string()));
+        *self.create_quota_default.write() = value;
+    }
 }
 
 #[cfg(test)]
@@ -688,7 +760,7 @@ mod tests {
     }
 
     fn create_key(mgr: &ApiKeyManager, name: &str) -> ApiKey {
-        mgr.create(name.to_string(), None, None, None, None, None, None)
+        mgr.create(name.to_string(), None, None, None, None, None, None, None, true)
             .unwrap()
     }
 
@@ -698,13 +770,14 @@ mod tests {
         let path = dir.keys_path();
         let mgr = ApiKeyManager::load(&path).unwrap();
         let key = mgr
-            .create("active".into(), None, None, None, Some(1.0), None, None)
+            .create("active".into(), None, None, None, None, Some(1.0), None, None, true)
             .unwrap();
         let original_expiry = mgr.get_by_id(key.id).unwrap().expires_at.unwrap();
         let renew = || {
             mgr.update(
                 key.id,
                 Some("renewed".into()),
+                None,
                 None,
                 None,
                 None,
@@ -719,7 +792,7 @@ mod tests {
         fs::rename(&path, dir.0.join("previous")).unwrap();
         fs::create_dir(&path).unwrap();
         assert!(
-            mgr.create("failed".into(), None, None, None, None, None, None)
+            mgr.create("failed".into(), None, None, None, None, None, None, None, true)
                 .is_err()
         );
         assert_eq!(*mgr.save_lock.lock(), key.id);
@@ -832,6 +905,7 @@ mod tests {
                 None,
                 None,
                 None,
+                None,
                 Some(Some(7.0)),
                 None,
                 None,
@@ -865,6 +939,7 @@ mod tests {
                 None,
                 None,
                 None,
+                None,
             )
             .unwrap()
             .unwrap();
@@ -874,6 +949,7 @@ mod tests {
         let updated = mgr
             .update(
                 key.id,
+                None,
                 None,
                 None,
                 None,
@@ -906,7 +982,7 @@ mod tests {
         let mgr = ApiKeyManager::load(dir.keys_path()).unwrap();
         // 创建 7 天有效期的 Key（创建即激活，expires_at = now + 7d）
         let key = mgr
-            .create("k1".to_string(), None, None, None, Some(7.0), None, None)
+            .create("k1".to_string(), None, None, None, None, Some(7.0), None, None, true)
             .unwrap();
         assert!(key.activated_at.is_some() && key.expires_at.is_some());
         // 禁用（此时仍在有效期内）
@@ -915,6 +991,7 @@ mod tests {
                 key.id,
                 None,
                 Some(false),
+                None,
                 None,
                 None,
                 None,
@@ -933,6 +1010,7 @@ mod tests {
         let updated = mgr
             .update(
                 key.id,
+                None,
                 None,
                 None,
                 None,
@@ -965,7 +1043,17 @@ mod tests {
 
         let before = Utc::now();
         let key = mgr
-            .create("k1".to_string(), None, None, None, Some(3.0), None, None)
+            .create(
+                "k1".to_string(),
+                None,
+                None,
+                None,
+                None,
+                Some(3.0),
+                None,
+                None,
+                true,
+            )
             .unwrap();
         let after = Utc::now();
 
@@ -1034,7 +1122,7 @@ mod tests {
 
     #[test]
     fn invalid_stored_duration_is_expired_before_first_use() {
-        let mut key = ApiKey::new(1, "legacy".into(), None, None, "usd".into(), None, None);
+        let mut key = ApiKey::new(1, "legacy".into(), None, None, "usd".into(), "lifetime".into(), None, None);
         for days in [
             0.0,
             -1.0,
@@ -1053,7 +1141,7 @@ mod tests {
         let dir = TempDirGuard::new();
         let mgr = ApiKeyManager::load(dir.keys_path()).unwrap();
         let key = mgr
-            .create("c".into(), None, None, None, None, None, Some(vec![3, 5]))
+            .create("c".into(), None, None, None, None, None, None, Some(vec![3, 5]), true)
             .unwrap();
         let bound = |k: &str| match mgr.authenticate(k) {
             ApiKeyAuthResult::Valid {
@@ -1073,16 +1161,18 @@ mod tests {
             None,
             None,
             None,
+            None,
         )
         .unwrap();
         assert_eq!(bound(&key.key), Some(vec![3, 5]));
         // null 清除绑定
-        mgr.update(key.id, None, None, None, None, None, None, None, Some(None))
+        mgr.update(key.id, None, None, None, None, None, None, None, None, Some(None))
             .unwrap();
         assert_eq!(bound(&key.key), None);
         // 落盘后重新加载仍保留
         mgr.update(
             key.id,
+            None,
             None,
             None,
             None,
@@ -1105,7 +1195,7 @@ mod tests {
         let dir = TempDirGuard::new();
         let mgr = ApiKeyManager::load(dir.keys_path()).unwrap();
         assert!(
-            mgr.create("bad1".into(), None, None, None, Some(1e12), None, None)
+            mgr.create("bad1".into(), None, None, None, None, Some(1e12), None, None, true)
                 .is_err()
         );
         assert!(
@@ -1114,18 +1204,20 @@ mod tests {
                 None,
                 None,
                 None,
+                None,
                 Some(f64::INFINITY),
                 None,
-                None
+                None,
+                true
             )
             .is_err()
         );
         assert!(
-            mgr.create("bad3".into(), None, None, None, Some(-1.0), None, None)
+            mgr.create("bad3".into(), None, None, None, None, Some(-1.0), None, None, true)
                 .is_err()
         );
         assert!(
-            mgr.create("bad4".into(), None, Some(-5.0), None, None, None, None)
+            mgr.create("bad4".into(), None, Some(-5.0), None, None, None, None, None, true)
                 .is_err()
         );
     }
@@ -1143,6 +1235,7 @@ mod tests {
                 None,
                 None,
                 None,
+                None,
                 Some(Some(7.0)),
                 None,
                 None,
@@ -1152,7 +1245,7 @@ mod tests {
         assert!(active.expires_at.is_some());
 
         let never = mgr
-            .update(key.id, None, None, None, None, None, Some(None), None, None)
+            .update(key.id, None, None, None, None, None, None, Some(None), None, None)
             .unwrap()
             .unwrap();
         assert!(never.duration_days.is_none());
@@ -1161,5 +1254,174 @@ mod tests {
             never.expires_at.is_none(),
             "切换永不过期必须同步清除旧 expires_at"
         );
+    }
+}
+
+#[cfg(test)]
+mod quota_window_tests {
+    use super::*;
+
+    fn temp_manager(name: &str) -> (ApiKeyManager, PathBuf) {
+        let dir =
+            std::env::temp_dir().join(format!("k2cc_quota_{}_{}", name, uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        (ApiKeyManager::load(dir.join("api_keys.json")).unwrap(), dir)
+    }
+
+    fn cleanup(dir: &Path) {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// 旧数据无 quotaWindow 字段时必须解析为 lifetime，不能因缺字段拒绝启动
+    #[test]
+    fn missing_quota_window_defaults_to_lifetime() {
+        let json = serde_json::json!({
+            "id": 3,
+            "key": "sk-legacy",
+            "name": "legacy",
+            "createdAt": "2026-01-01T00:00:00Z",
+            "limitUnit": "credits",
+            "spendingLimit": 100.0
+        });
+        let key: ApiKey = serde_json::from_value(json).unwrap();
+        assert_eq!(key.quota_window, QUOTA_WINDOW_LIFETIME);
+        assert_eq!(key.spending_limit, Some(100.0));
+    }
+
+    /// 未知/大小写变体一律回退 lifetime，monthly 大小写不敏感
+    #[test]
+    fn quota_window_normalization() {
+        assert_eq!(normalize_quota_window("monthly"), QUOTA_WINDOW_MONTHLY);
+        assert_eq!(normalize_quota_window("MONTHLY"), QUOTA_WINDOW_MONTHLY);
+        assert_eq!(normalize_quota_window("lifetime"), QUOTA_WINDOW_LIFETIME);
+        assert_eq!(normalize_quota_window(""), QUOTA_WINDOW_LIFETIME);
+        assert_eq!(normalize_quota_window("weekly"), QUOTA_WINDOW_LIFETIME);
+    }
+
+    /// 默认创建额度只作用于命中前缀且调用方未显式给额度的 Key
+    #[test]
+    fn create_applies_default_monthly_quota_by_prefix() {
+        let (mgr, dir) = temp_manager("create_default");
+        mgr.set_create_quota_default(Some(2000.0), "sub2api-");
+
+        let auto = mgr
+            .create(
+                "sub2api-183-lupan@agora.io".to_string(),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                true,
+            )
+            .unwrap();
+        assert_eq!(auto.spending_limit, Some(2000.0));
+        assert_eq!(auto.limit_unit, "credits");
+        assert_eq!(auto.quota_window, QUOTA_WINDOW_MONTHLY);
+
+        let manual = mgr
+            .create(
+                "agent".to_string(),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                true,
+            )
+            .unwrap();
+        assert_eq!(manual.spending_limit, None);
+        assert_eq!(manual.quota_window, QUOTA_WINDOW_LIFETIME);
+
+        // 显式额度优先于默认策略
+        let explicit = mgr
+            .create(
+                "sub2api-9-explicit@agora.io".to_string(),
+                None,
+                Some(50.0),
+                Some("credits".to_string()),
+                None,
+                None,
+                None,
+                None,
+                true,
+            )
+            .unwrap();
+        assert_eq!(explicit.spending_limit, Some(50.0));
+        cleanup(&dir);
+    }
+
+    /// 管理员显式「不限额度」（allow_default_quota=false）时不得被默认策略改写
+    #[test]
+    fn explicit_unlimited_wins_over_default_quota() {
+        let (mgr, dir) = temp_manager("explicit_unlimited");
+        mgr.set_create_quota_default(Some(2000.0), "sub2api-");
+
+        let key = mgr
+            .create(
+                "sub2api-16-bob@agora.io".to_string(),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                false,
+            )
+            .unwrap();
+        assert_eq!(key.spending_limit, None);
+        assert_eq!(key.quota_window, QUOTA_WINDOW_LIFETIME);
+        cleanup(&dir);
+    }
+    /// 回归：配置的默认额度**只作用于新建**，不得回改任何已存在的 Key
+    /// （存量额度由管理员在面板手动设置，程序启动不该覆盖人工决定）
+    #[test]
+    fn create_default_never_touches_existing_keys() {
+        let (mgr, dir) = temp_manager("no_backfill");
+        // 存量 Key：先以「不限额度」建出来，模拟历史遗留
+        let legacy = mgr
+            .create(
+                "sub2api-7-legacy@agora.io".to_string(),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                true,
+            )
+            .unwrap();
+        assert_eq!(legacy.spending_limit, None);
+
+        // 之后才启用默认额度策略
+        mgr.set_create_quota_default(Some(2000.0), "sub2api-");
+
+        // 存量 Key 必须原样不动
+        let after = mgr.list().into_iter().find(|k| k.id == legacy.id).unwrap();
+        assert_eq!(after.spending_limit, None, "存量 Key 不得被默认策略改写");
+        assert_eq!(after.quota_window, QUOTA_WINDOW_LIFETIME);
+
+        // 新建的才拿 2000
+        let fresh = mgr
+            .create(
+                "sub2api-8-new@agora.io".to_string(),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                true,
+            )
+            .unwrap();
+        assert_eq!(fresh.spending_limit, Some(2000.0));
+        cleanup(&dir);
     }
 }

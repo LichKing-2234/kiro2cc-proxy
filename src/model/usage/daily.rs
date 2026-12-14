@@ -62,6 +62,25 @@ pub(crate) fn is_valid_model_filter(model: &str) -> bool {
     model.len() <= 200 && !model.chars().any(char::is_control)
 }
 
+/// 按 API Key 分组的用量（`GET /api/admin/usage/by-key`）
+///
+/// 与 `ModelUsage` 同口径（读日汇总，不受明细裁剪影响），多一个 `apiKeyId`
+/// 与展示名 `label`。上游的 `by-model` 支持「按某个 Key 过滤后看模型分布」，
+/// 这里补的是另一个方向：同一区间内「每个 Key 各自用了多少」。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyUsage {
+    pub api_key_id: u32,
+    /// 展示名（Key 名称，缺失时为 `#<id>`）
+    pub label: String,
+    pub requests: u64,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub cost: f64,
+    pub credits: f64,
+    pub credits_saved: f64,
+}
+
 /// 按日期汇总的用量
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -128,7 +147,7 @@ pub struct ApiKeyRangeSummary {
     pub api_key_id: u32,
     /// 区间起始 CST 日期（含），格式 YYYY-MM-DD
     pub from_date: String,
-    /// 区间结束 CST 日期（含），恒为今日
+    /// 区间结束 CST 日期（含）
     pub to_date: String,
     pub total_requests: u64,
     pub total_input_tokens: u64,
@@ -139,6 +158,36 @@ pub struct ApiKeyRangeSummary {
     pub total_credits_saved: f64,
     /// 累计 cache 命中的输入 tokens（None 按 0 计入）
     pub total_cache_read_tokens: u64,
+    /// 按 CST 日期升序的每日用量
+    pub by_day: Vec<ApiKeyRangeDay>,
+    /// 按模型汇总的用量
+    pub by_model: Vec<ApiKeyRangeModel>,
+}
+
+/// 区间内单个 CST 日期的用量
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApiKeyRangeDay {
+    pub date: String,
+    pub requests: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cost: f64,
+    pub credits: f64,
+    pub credits_saved: f64,
+}
+
+/// 区间内单个模型的用量
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApiKeyRangeModel {
+    pub model: String,
+    pub requests: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cost: f64,
+    pub credits: f64,
+    pub credits_saved: f64,
 }
 
 /// 指定账号全部留存统计的用量汇总
@@ -255,22 +304,41 @@ impl UsageTracker {
         let days = days.clamp(1, MAX_RANGE_DAYS);
         let cst = FixedOffset::east_opt(8 * 3600).unwrap();
         let today = chrono::Utc::now().with_timezone(&cst).date_naive();
-        let from_s = (today - chrono::Duration::days((days - 1) as i64))
-            .format("%Y-%m-%d")
-            .to_string();
-        let to_s = today.format("%Y-%m-%d").to_string();
+        let from = today - chrono::Duration::days((days - 1) as i64);
+        self.get_range_summary_for_key_between(
+            api_key_id,
+            &from.format("%Y-%m-%d").to_string(),
+            &today.format("%Y-%m-%d").to_string(),
+        )
+    }
 
-        // YYYY-MM-DD 字典序即时间序
+    /// 按 CST 日期闭区间聚合指定 API Key 的用量。
+    ///
+    /// 日期为 `YYYY-MM-DD`（字典序即时间序），`from_date > to_date` 时返回空区间
+    /// 的零值汇总而非报错；调用方负责校验格式。
+    pub fn get_range_summary_for_key_between(
+        &self,
+        api_key_id: u32,
+        from_date: &str,
+        to_date: &str,
+    ) -> ApiKeyRangeSummary {
         let mut total = DayTotals::default();
-        for (k, t) in self.daily.read().iter_key(api_key_id) {
-            if from_s.as_str() <= k.date.as_str() && k.date.as_str() <= to_s.as_str() {
-                total.merge(t);
+        let mut by_day: std::collections::BTreeMap<String, DayTotals> = Default::default();
+        let mut by_model: std::collections::BTreeMap<String, DayTotals> = Default::default();
+        {
+            let daily = self.daily.read();
+            for (k, t) in daily.iter_key(api_key_id) {
+                if from_date <= k.date.as_str() && k.date.as_str() <= to_date {
+                    total.merge(t);
+                    by_day.entry(k.date.clone()).or_default().merge(t);
+                    by_model.entry(k.model.clone()).or_default().merge(t);
+                }
             }
         }
         ApiKeyRangeSummary {
             api_key_id,
-            from_date: from_s,
-            to_date: to_s,
+            from_date: from_date.to_string(),
+            to_date: to_date.to_string(),
             total_requests: total.requests,
             total_input_tokens: total.input_tokens,
             total_output_tokens: total.output_tokens,
@@ -278,6 +346,30 @@ impl UsageTracker {
             total_cost: total.cost,
             total_credits: total.credits,
             total_credits_saved: total.credits_saved,
+            by_day: by_day
+                .into_iter()
+                .map(|(date, t)| ApiKeyRangeDay {
+                    date,
+                    requests: t.requests,
+                    input_tokens: t.input_tokens,
+                    output_tokens: t.output_tokens,
+                    cost: t.cost,
+                    credits: t.credits,
+                    credits_saved: t.credits_saved,
+                })
+                .collect(),
+            by_model: by_model
+                .into_iter()
+                .map(|(model, t)| ApiKeyRangeModel {
+                    model,
+                    requests: t.requests,
+                    input_tokens: t.input_tokens,
+                    output_tokens: t.output_tokens,
+                    cost: t.cost,
+                    credits: t.credits,
+                    credits_saved: t.credits_saved,
+                })
+                .collect(),
         }
     }
 
@@ -416,6 +508,52 @@ impl UsageTracker {
             b.credits
                 .total_cmp(&a.credits)
                 .then_with(|| a.model.cmp(&b.model))
+        });
+        result
+    }
+
+    /// 按 API Key 分组的区间用量（日汇总口径，不受明细裁剪影响）
+    ///
+    /// 与 `get_model_summaries_filtered` 共用同一份日汇总与同一套 `UsageFilter`
+    /// 语义：`range` 为 None 表示不限日期，过滤条件同时作用于 Key 与账号维度。
+    /// 结果按 credits 降序，`key_labels` 缺失时退化为 `#<id>`（不丢行）。
+    pub fn get_key_summaries_filtered(
+        &self,
+        range: Option<(&str, &str)>,
+        filter: UsageFilter,
+        key_labels: &std::collections::HashMap<u32, String>,
+    ) -> Vec<KeyUsage> {
+        use std::collections::BTreeMap;
+        let mut map: BTreeMap<u32, DayTotals> = BTreeMap::new();
+        for (k, t) in self.daily.read().iter() {
+            if !filter.matches_daily_key(k) {
+                continue;
+            }
+            if range.is_some_and(|(from, to)| k.date.as_str() < from || k.date.as_str() > to) {
+                continue;
+            }
+            map.entry(k.api_key_id).or_default().merge(t);
+        }
+        let mut result: Vec<KeyUsage> = map
+            .into_iter()
+            .map(|(id, t)| KeyUsage {
+                api_key_id: id,
+                label: key_labels
+                    .get(&id)
+                    .cloned()
+                    .unwrap_or_else(|| format!("#{id}")),
+                requests: t.requests,
+                input_tokens: t.input_tokens as i64,
+                output_tokens: t.output_tokens as i64,
+                cost: t.cost,
+                credits: t.credits,
+                credits_saved: t.credits_saved,
+            })
+            .collect();
+        result.sort_by(|a, b| {
+            b.credits
+                .total_cmp(&a.credits)
+                .then_with(|| a.api_key_id.cmp(&b.api_key_id))
         });
         result
     }

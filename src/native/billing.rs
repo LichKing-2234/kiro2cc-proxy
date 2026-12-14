@@ -416,6 +416,8 @@ impl UsageRecording {
             saturating_i32(output_tokens),
             RecordOptions {
                 credential_id: Some(config.credential_id),
+                codex_account_label: None,
+                codex: None,
                 client_ip: config.client_ip,
                 credits_used: tracker.metering_usage,
                 cache_read_input_tokens: tracker.cache_read_input_tokens.map(saturating_i32),
