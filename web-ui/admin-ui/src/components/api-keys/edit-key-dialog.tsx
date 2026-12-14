@@ -45,6 +45,7 @@ import {
   type DurationUnit,
   type LimitMode,
   type QuotaUnit,
+  type QuotaWindow,
 } from '@/lib/api-key-form'
 import type { ApiKeyItem, BalanceResponse, CredentialStatusItem, UsageSummary } from '@/types/api'
 
@@ -70,6 +71,8 @@ interface EditKeyDialogProps {
   setEditSpendingLimitInput: (v: string) => void
   editLimitUnit: QuotaUnit
   setEditLimitUnit: (v: QuotaUnit) => void
+  editQuotaWindow: QuotaWindow
+  setEditQuotaWindow: (v: QuotaWindow) => void
   editUnlimited: boolean
   setEditUnlimited: (v: boolean) => void
   editingUsage?: UsageSummary
@@ -108,6 +111,8 @@ export function EditKeyDialog({
   setEditSpendingLimitInput,
   editLimitUnit,
   setEditLimitUnit,
+  editQuotaWindow,
+  setEditQuotaWindow,
   editUnlimited,
   setEditUnlimited,
   editingUsage,
@@ -428,6 +433,8 @@ export function EditKeyDialog({
                   onUnlimitedChange={setEditUnlimited}
                   limitInput={editSpendingLimitInput}
                   onLimitInputChange={setEditSpendingLimitInput}
+                  quotaWindow={editQuotaWindow}
+                  onQuotaWindowChange={setEditQuotaWindow}
                   usage={editingUsage}
                   currentSpendingLimit={editingKey.spendingLimit}
                   currentLimitUnit={editingKey.limitUnit}
