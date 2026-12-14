@@ -173,7 +173,7 @@ reqwest 随之关闭上游连接（取消传播）。
 | `GetUsageLimits` | 真实额度 → `{limits:[], nextDateReset, daysUntilReset, usageBreakdownList, subscriptionInfo, overageConfiguration, userInfo}` | `MultiTokenManager::get_usage_limits_for(id)`（真实 Kiro 控制面调用） |
 | `ListAvailableProfiles` | 选中账号 profile 列表（缺失时先真实 discovery） | 凭据 + `discover_profile_arn()`（`ListAvailableProfiles` 真实调用） |
 | `SendTelemetryEvent` | `200 {}`（吞掉） | — |
-| `GetEffectiveEnterpriseManagementResourceWithToken` | `200 {}` | **POC 限制**：kiro2cc 无企业管控资源数据源 |
+| `GetEffectiveEnterpriseManagementResourceWithToken` | `200 {"enterpriseManagementStatus":"NOT_ELIGIBLE"}` | kiro2cc 无企业管控数据源；**必须**带该字段，见 3.3.1 |
 | `GetFeatureConfiguration` | `200 {}` | **POC 限制**：无功能开关数据源（仅影响客户端 UI 特性） |
 | 其它未知 target | `200 {}` + debug 日志 | POC 兜底，保证客户端启动/交互不因未实现 op 失败 |
 
@@ -184,6 +184,29 @@ reqwest 随之关闭上游连接（取消传播）。
 `GetUsageLimits` 的 `limits` 字段固定返回空数组：kiro2cc 的额度模型以
 `usageBreakdownList` 为主，客户端会回退到该列表展示。`daysUntilReset` 由
 `nextDateReset`（Unix 秒）向上取整计算，最小 0。
+
+### 3.3.1 企业管控信封必须带 `enterpriseManagementStatus`
+
+KAS **3.7.1** 把特性 `sandbox_org_settings` 的默认值从 `false` 改成 `true`
+（3.6.2 仍是 `false`）。开启后客户端每次启动都会调
+`GetEffectiveEnterpriseManagementResourceWithToken` 读企业策略信封，并且：
+
+1. `parseEnterpriseManagementEnvelope` 只接受
+   `NOT_ELIGIBLE` / `DISABLED` / `UNCHANGED` / `ENABLED`；
+   缺字段或其它值一律抛 `EnterpriseManagementResponseError`；
+2. 读取失败时 `eligibility` 记为 `unknown`，`finding` 为 `governed`；
+3. 因为是 governed 且策略未知，`governedSandboxState()` 回退到 fail-closed 常量
+   `{required:true, fsMode:"block", networkMode:"default_blocked"}`，
+   同时所有沙箱相关设置 compose 变成 `locked`（组织策略压过本地设置）。
+
+所以对这个 RPC 回 `{}` 等价于**强制打开沙箱且用户关不掉**——客户端日志表现为
+`enterpriseManagement.envelope.refused` + `sandbox.organization.settings {"source":"unavailable",...}`。
+kiro2cc 代管的账号池本来就没有该 profile 的企业策略，因此如实回
+`{"enterpriseManagementStatus":"NOT_ELIGIBLE"}`，客户端据此把沙箱设置交还给用户自己的配置。
+
+> 注意：`DISABLED` 也会走 governed 分支（只是策略体为空），仍受组织层约束；
+> 只有 `NOT_ELIGIBLE` 得到 not-eligible 结论。改动此响应前先对照 KAS
+> `standingOf()` / `GovernedReader.value()` 的实现。
 
 ### 3.4 错误映射
 
@@ -252,8 +275,9 @@ curl -sS -X POST http://127.0.0.1:5678/native \
 
 ## 7. 已知限制与后续项（POC → 生产）
 
-1. **企业管控/功能开关**：`GetEffectiveEnterpriseManagementResourceWithToken`、
-   `GetFeatureConfiguration` 无数据源，返回 `{}`。如企业版客户端依赖企业策略
+1. **企业管控/功能开关**：`GetEffectiveEnterpriseManagementResourceWithToken` 固定回
+   `NOT_ELIGIBLE`（见 3.3.1，不能回 `{}`，否则 3.7.x 客户端强制沙箱）；
+   `GetFeatureConfiguration` 无数据源，仍返回 `{}`。如企业版客户端依赖企业策略
    （如禁用某些功能），需要后续直连真实 Kiro 控制面转发。
 2. **GetProfile 为合成**：profileArn 优先真实凭据；social/idc 回退到 Kiro IDE
    固定占位 ARN；API Key 账号无 ARN 语义则为空。`profileType` 为启发式

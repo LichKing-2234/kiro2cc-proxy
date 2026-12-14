@@ -303,6 +303,8 @@ impl KiroProvider {
             let body = crate::model::system_prompts::redact_echo(&raw_error);
 
             // 402（IDE 形态）/ 400（cliProtocol 形态）且额度用尽：禁用账号并故障转移
+            // 原生 runtime 的 400 + MONTHLY_REQUEST_COUNT 同样按额度用尽处理；必须用未脱敏的
+            // 原始 body 判定，脱敏会改写其中的数字/标记。
             if Self::is_quota_exhausted_response(status.as_u16(), &raw_error) {
                 tracing::warn!(
                     "API 请求失败（额度已用尽，禁用账号并切换，尝试 {}/{}）: {} {}",

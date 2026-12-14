@@ -245,6 +245,9 @@ impl KiroCredentials {
     ///
     /// Kiro 控制面（ListAvailableModels / getUsageLimits / ListAvailableProfiles）
     /// 与 MCP 请求同样要求该头；缺失时上游返回 `Invalid token`。
+    // 生产调用点已统一走 `token_type_header()`（含 API Key 分支）；
+    // 保留本方法供既有 external_idp 用例与后续按类型判定的场景使用。
+    #[allow(dead_code)]
     pub fn external_idp_token_type(&self) -> Option<&'static str> {
         self.is_external_idp().then_some("EXTERNAL_IDP")
     }
