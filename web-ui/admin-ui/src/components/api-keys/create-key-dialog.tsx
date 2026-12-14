@@ -35,6 +35,7 @@ import {
   type DurationUnit,
   type LimitMode,
   type QuotaUnit,
+  type QuotaWindow,
 } from '@/lib/api-key-form'
 import { CodexKeyAccountSection } from '@/components/api-keys/codex-key-account-section'
 import type { BalanceResponse, CredentialStatusItem } from '@/types/api'
@@ -51,6 +52,8 @@ interface CreateKeyDialogProps {
   setNewDuration: (v: number | null | '') => void
   newDurationUnit: DurationUnit
   setNewDurationUnit: (v: DurationUnit) => void
+  newQuotaWindow: QuotaWindow
+  setNewQuotaWindow: (v: QuotaWindow) => void
   newSpendingLimitInput: string
   setNewSpendingLimitInput: (v: string) => void
   newLimitUnit: QuotaUnit
@@ -85,6 +88,8 @@ export function CreateKeyDialog({
   setNewDuration,
   newDurationUnit,
   setNewDurationUnit,
+  newQuotaWindow,
+  setNewQuotaWindow,
   newSpendingLimitInput,
   setNewSpendingLimitInput,
   newLimitUnit,
@@ -253,6 +258,8 @@ export function CreateKeyDialog({
                   onUnlimitedChange={setNewUnlimited}
                   limitInput={newSpendingLimitInput}
                   onLimitInputChange={setNewSpendingLimitInput}
+                  quotaWindow={newQuotaWindow}
+                  onQuotaWindowChange={setNewQuotaWindow}
                   disabled={isCreating}
                 />
               )}
