@@ -33,7 +33,7 @@ import type { ApiKeyItem, UsageSummary } from '@/types/api'
 import { ApiKeysUsageMetrics } from '@/components/api-keys/usage-metrics'
 import { EXPIRING_SOON_MS, ITEMS_PER_PAGE, type KeyStatusFilter, type SortBy } from '@/components/api-keys/panel-constants'
 import { cstDateString } from '@/components/daily-shared'
-import { getInitialEditDuration, parsePositiveQuota, toDurationDays } from '@/lib/api-key-form'
+import { getInitialEditDuration, parsePositiveQuota, toDurationDays, type QuotaWindow } from '@/lib/api-key-form'
 
 interface ApiKeysPanelProps {
   onViewDetail: (key: ApiKeyItem) => void
@@ -48,6 +48,7 @@ export function ApiKeysPanel({ onViewDetail }: ApiKeysPanelProps) {
   const [newDuration, setNewDuration] = useState<number | null | ''>(1) // 数值，null 表示永不过期
   const [newDurationUnit, setNewDurationUnit] = useState<'days' | 'hours'>('days')
   const [newSpendingLimitInput, setNewSpendingLimitInput] = useState('100')
+  const [newQuotaWindow, setNewQuotaWindow] = useState<QuotaWindow>('lifetime')
   const [newLimitUnit, setNewLimitUnit] = useState<'usd' | 'credits'>('usd')
   /** 是否选择"无限额度"，默认开启（不限制消费额度） */
   const [newUnlimited, setNewUnlimited] = useState(true)
@@ -63,6 +64,7 @@ export function ApiKeysPanel({ onViewDetail }: ApiKeysPanelProps) {
   const [editBoundCredentialIds, setEditBoundCredentialIds] = useState<number[]>([])
   const [editBoundCodexIds, setEditBoundCodexIds] = useState<number[]>([])
   const [editSpendingLimitInput, setEditSpendingLimitInput] = useState('100')
+  const [editQuotaWindow, setEditQuotaWindow] = useState<QuotaWindow>('lifetime')
   const [editLimitUnit, setEditLimitUnit] = useState<'usd' | 'credits'>('usd')
   const [editUnlimited, setEditUnlimited] = useState(false)
   const [copiedId, setCopiedId] = useState<number | null>(null)
@@ -150,20 +152,50 @@ export function ApiKeysPanel({ onViewDetail }: ApiKeysPanelProps) {
       refetchInterval: 60000,
     })),
   })
+  const currentMonth = cstToday().slice(0, 7)
   const monthUsageOf = (id: number) => {
     const idx = monthlyKeyIds.indexOf(id)
     if (idx < 0) return undefined
     const data = monthRangeQueries[idx]?.data
-    return data ? { credits: data.totalCredits, cost: data.totalCost } : undefined
+    if (!data) return undefined
+    const reset = apiKeys?.find((k) => k.id === id)?.quotaReset
+    if (!reset || reset.month !== currentMonth) {
+      return { credits: data.totalCredits, cost: data.totalCost }
+    }
+    return {
+      credits: Math.max(0, data.totalCredits - reset.monthCredits),
+      cost: Math.max(0, data.totalCost - reset.monthCost),
+    }
   }
 
-  const handleResetUsage = async (key: ApiKeyItem) => {
-    if (!(await confirmDialog(t('apiKeys.confirmResetUsage', { name: key.name })))) return
-    resetUsage(key.id, {
-      onSuccess: () => toast.success(t('apiKeys.toastUsageReset')),
-      onError: (err) => toast.error(extractErrorMessage(err)),
-    })
+  const handleResetUsage = async (
+    key: ApiKeyItem,
+    scope: 'all' | 'records' | 'quota' = 'all',
+  ) => {
+    const confirmKey =
+      scope === 'quota'
+        ? 'apiKeys.confirmResetQuota'
+        : scope === 'records'
+          ? 'apiKeys.confirmResetRecords'
+          : 'apiKeys.confirmResetUsage'
+    const toastKey =
+      scope === 'quota'
+        ? 'apiKeys.toastQuotaReset'
+        : scope === 'records'
+          ? 'apiKeys.toastRecordsReset'
+          : 'apiKeys.toastUsageReset'
+    if (!(await confirmDialog(t(confirmKey, { name: key.name })))) return
+    resetUsage(
+      { id: key.id, scope },
+      {
+        onSuccess: () => toast.success(t(toastKey)),
+        onError: (err) => toast.error(extractErrorMessage(err)),
+      },
+    )
   }
+
+  const handleResetQuota = (key: ApiKeyItem) => handleResetUsage(key, 'quota')
+  const handleResetRecords = (key: ApiKeyItem) => handleResetUsage(key, 'records')
 
   const getKeyStatus = (key: ApiKeyItem): KeyStatus => {
     if (!key.enabled) return 'disabled'
@@ -257,7 +289,11 @@ export function ApiKeysPanel({ onViewDetail }: ApiKeysPanelProps) {
           ? typeof newDuration === 'number'
             ? { durationDays: toDurationDays(newDuration, newDurationUnit) }
             : {}
-          : { spendingLimit: newUnlimited ? null : parsedQuota, limitUnit: newLimitUnit }),
+          : {
+              spendingLimit: newUnlimited ? null : parsedQuota,
+              limitUnit: newLimitUnit,
+              quotaWindow: newQuotaWindow,
+            }),
         boundCredentialIds: newBoundCredentialIds.length > 0 ? newBoundCredentialIds : null,
         boundCodexIds: newBoundCodexIds.length > 0 ? newBoundCodexIds : null,
       },
@@ -274,6 +310,7 @@ export function ApiKeysPanel({ onViewDetail }: ApiKeysPanelProps) {
           setNewSpendingLimitInput('100')
           setNewLimitUnit('usd')
           setNewUnlimited(true)
+          setNewQuotaWindow('lifetime')
           setNewBoundCredentialIds([])
           setNewBoundCodexIds([])
         },
@@ -308,6 +345,7 @@ export function ApiKeysPanel({ onViewDetail }: ApiKeysPanelProps) {
       if (!editUnlimited && parsedQuota === null) return
       data.spendingLimit = editUnlimited ? null : parsedQuota
       data.limitUnit = editLimitUnit
+      data.quotaWindow = editQuotaWindow
       data.expiresAt = null // 清除过期时间
       data.durationDays = null // 清除有效期
     }
@@ -360,11 +398,13 @@ export function ApiKeysPanel({ onViewDetail }: ApiKeysPanelProps) {
       setEditUnlimited(false)
       setEditSpendingLimitInput(String(key.spendingLimit))
       setEditLimitUnit(key.limitUnit ?? 'usd')
+      setEditQuotaWindow(key.quotaWindow ?? 'lifetime')
     } else {
       setEditMode('date')
       setEditUnlimited(false)
       setEditSpendingLimitInput('100')
       setEditLimitUnit(key.limitUnit ?? 'usd')
+      setEditQuotaWindow(key.quotaWindow ?? 'lifetime')
     }
     setEditBoundCredentialIds(key.boundCredentialIds ?? [])
     setEditBoundCodexIds(key.boundCodexIds ?? [])
@@ -468,18 +508,31 @@ export function ApiKeysPanel({ onViewDetail }: ApiKeysPanelProps) {
     ? new Date(earliestCreated).toLocaleDateString(localeTag(), { month: '2-digit', day: '2-digit' })
     : null
 
-  // 配额占用最高：按 limitUnit 分流计量口径（credits 比 totalCredits，usd 比 totalCost）
-  const topQuota = allKeys.reduce<{ name: string; used: number; limit: number; unit: 'usd' | 'credits'; percent: number } | null>(
-    (top, k) => {
-      if (k.spendingLimit == null || k.spendingLimit <= 0) return top
+  // 配额占用最高：按 limitUnit 分流计量口径（credits 比 totalCredits，usd 比 totalCost）。
+  // 月度 Key 必须比「当月」用量——拿累计值除月额度会在跨月后持续虚高并永久显示超限。
+  const topQuota = allKeys.reduce<{
+    name: string
+    used: number
+    limit: number
+    unit: 'usd' | 'credits'
+    percent: number
+    monthly: boolean
+  } | null>((top, k) => {
+    if (k.spendingLimit == null || k.spendingLimit <= 0) return top
+    const monthly = k.quotaWindow === 'monthly'
+    let used: number
+    if (monthly) {
+      const m = monthUsageOf(k.id)
+      if (m === undefined) return top // 本月区间尚未返回，先跳过而不是按 0 计算
+      used = k.limitUnit === 'credits' ? m.credits : m.cost
+    } else {
       const u = usageMap.get(k.id)
-      const used = k.limitUnit === 'credits' ? u?.totalCredits ?? 0 : u?.totalCost ?? 0
-      const percent = (used / k.spendingLimit) * 100
-      if (top !== null && top.percent >= percent) return top
-      return { name: k.name, used, limit: k.spendingLimit, unit: k.limitUnit, percent }
-    },
-    null
-  )
+      used = k.limitUnit === 'credits' ? u?.totalCredits ?? 0 : u?.totalCost ?? 0
+    }
+    const percent = (used / k.spendingLimit) * 100
+    if (top !== null && top.percent >= percent) return top
+    return { name: k.name, used, limit: k.spendingLimit, unit: k.limitUnit, percent, monthly }
+  }, null)
 
   const statusSegments: SegmentedOption<KeyStatusFilter>[] = [
     { key: 'all', label: t('credentials.filterAll'), count: statusCounts.all },
@@ -585,7 +638,7 @@ export function ApiKeysPanel({ onViewDetail }: ApiKeysPanelProps) {
     const ids = selectedExistingIds
     if (ids.length === 0) return
     if (!(await confirmDialog(t('apiKeys.confirmBatchReset', { count: ids.length })))) return
-    void runBatch(ids, resetKeyUsageApi, 'apiKeys.toastBatchReset')
+    void runBatch(ids, (id) => resetKeyUsageApi(id, 'all'), 'apiKeys.toastBatchReset')
   }
 
   /** 表格无独立到期列，把有效期说明降级为状态徽章的 title */
@@ -812,6 +865,7 @@ export function ApiKeysPanel({ onViewDetail }: ApiKeysPanelProps) {
             expiringInDays={expiringInDaysOf(apiKey)}
             usage={usageMap.get(apiKey.id)}
             usageReady={usageData !== undefined && !usageError}
+            monthUsage={monthUsageOf(apiKey.id)}
             rpm={rpmData?.byApiKey?.[String(apiKey.id)] ?? 0}
             bound={boundOf(apiKey)}
             selected={selectedIds.has(apiKey.id)}
@@ -828,6 +882,8 @@ export function ApiKeysPanel({ onViewDetail }: ApiKeysPanelProps) {
             onToggleEnabled={() => handleToggleEnabled(apiKey)}
             togglePending={isUpdatingKey}
             onResetUsage={() => handleResetUsage(apiKey)}
+            onResetQuota={() => handleResetQuota(apiKey)}
+            onResetRecords={() => handleResetRecords(apiKey)}
           />
         ))}
       </ApiKeyTable>
@@ -851,6 +907,8 @@ export function ApiKeysPanel({ onViewDetail }: ApiKeysPanelProps) {
         newDurationUnit={newDurationUnit}
         setNewDurationUnit={setNewDurationUnit}
         newSpendingLimitInput={newSpendingLimitInput}
+        newQuotaWindow={newQuotaWindow}
+        setNewQuotaWindow={setNewQuotaWindow}
         setNewSpendingLimitInput={setNewSpendingLimitInput}
         newLimitUnit={newLimitUnit}
         setNewLimitUnit={setNewLimitUnit}
@@ -899,6 +957,8 @@ export function ApiKeysPanel({ onViewDetail }: ApiKeysPanelProps) {
         editBoundCodexIds={editBoundCodexIds}
         setEditBoundCodexIds={setEditBoundCodexIds}
         editSpendingLimitInput={editSpendingLimitInput}
+        editQuotaWindow={editQuotaWindow}
+        setEditQuotaWindow={setEditQuotaWindow}
         setEditSpendingLimitInput={setEditSpendingLimitInput}
         editLimitUnit={editLimitUnit}
         setEditLimitUnit={setEditLimitUnit}

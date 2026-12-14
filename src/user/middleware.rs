@@ -13,7 +13,7 @@ use axum::{
 use serde::Serialize;
 
 use crate::common::auth;
-use crate::model::api_key::{ApiKeyAuthResult, ApiKeyManager};
+use crate::model::api_key::{ApiKeyAuthResult, ApiKeyManager, QuotaResetBaseline};
 use crate::model::geo::GeoStore;
 use crate::model::usage::UsageTracker;
 
@@ -33,6 +33,7 @@ pub struct UserContext {
     pub spending_limit: Option<f64>,
     pub limit_unit: String,
     pub quota_window: String,
+    pub quota_reset: Option<QuotaResetBaseline>,
 }
 
 /// 错误响应
@@ -67,6 +68,7 @@ pub async fn user_auth_middleware(
             spending_limit,
             limit_unit,
             quota_window,
+            quota_reset,
             ..
         } => {
             request.extensions_mut().insert(UserContext {
@@ -75,6 +77,7 @@ pub async fn user_auth_middleware(
                 spending_limit,
                 limit_unit: limit_unit.to_string(),
                 quota_window,
+                quota_reset,
             });
             next.run(request).await
         }

@@ -496,9 +496,12 @@ export function useAllUsage() {
 export function useResetKeyUsage() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (id: number) => resetKeyUsage(id),
-    onSuccess: () => {
+    mutationFn: ({ id, scope }: { id: number; scope: 'all' | 'records' | 'quota' }) =>
+      resetKeyUsage(id, scope),
+    onSuccess: (_data, { id }) => {
       queryClient.invalidateQueries({ queryKey: ['apiKeyUsage'] })
+      queryClient.invalidateQueries({ queryKey: ['keyUsageRange', id] })
+      queryClient.invalidateQueries({ queryKey: ['apiKeys'] })
     },
   })
 }

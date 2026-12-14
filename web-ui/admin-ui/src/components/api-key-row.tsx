@@ -8,10 +8,12 @@ import {
   KeyRound,
   KeySquare,
   Link2,
+  CalendarRange,
   MoreHorizontal,
   Pencil,
   Power,
   RotateCcw,
+  Eraser,
   Trash2,
 } from 'lucide-react'
 import { ChatGptIcon, ClaudeIcon } from '@/components/brand-icons'
@@ -79,6 +81,8 @@ export interface ApiKeyRowProps {
   /** 启停请求进行中：禁用按钮防重复点击 */
   togglePending: boolean
   onResetUsage: () => void
+  onResetQuota: () => void
+  onResetRecords: () => void
 }
 
 export function ApiKeyRow({
@@ -105,6 +109,8 @@ export function ApiKeyRow({
   onToggleEnabled,
   togglePending,
   onResetUsage,
+  onResetQuota,
+  onResetRecords,
 }: ApiKeyRowProps) {
   const { t } = useTranslation()
   const visual = STATUS_VISUAL[status]
@@ -116,14 +122,16 @@ export function ApiKeyRow({
     return `${formatCredits(credits ?? 0)} cr`
   }
   const isMonthly = apiKey.quotaWindow === 'monthly'
-  // 月度额度比的是「当月」，累计额度比的是「历史累计」——两者不能共用同一个 used
+  // 月度额度比的是「当月」，累计额度比的是「历史累计」——两者不能共用同一个 used。
+  // 仅重置额度后，额度判定从基线之后起算；展示也要扣掉基线，否则看起来没重置。
+  const lifetimeReset = !isMonthly ? apiKey.quotaReset : null
   const used = isMonthly
     ? apiKey.limitUnit === 'credits'
       ? monthUsage?.credits ?? 0
       : monthUsage?.cost ?? 0
     : apiKey.limitUnit === 'credits'
-      ? usage?.totalCredits ?? 0
-      : usage?.totalCost ?? 0
+      ? Math.max(0, (usage?.totalCredits ?? 0) - (lifetimeReset?.totalCredits ?? 0))
+      : Math.max(0, (usage?.totalCost ?? 0) - (lifetimeReset?.totalCost ?? 0))
   const percent = apiKey.spendingLimit && apiKey.spendingLimit > 0 ? (used / apiKey.spendingLimit) * 100 : 0
   const remainingPct = Math.min(100, Math.max(0, 100 - percent))
   const tone = quotaTone(percent)
@@ -234,16 +242,25 @@ export function ApiKeyRow({
                 {apiKey.limitUnit === 'credits'
                   ? <>
                     <b className="font-semibold text-ink">{used.toFixed(2)}</b> / {apiKey.spendingLimit.toFixed(2)}
-                    <span className="text-ink-3"> cr{isMonthly ? t('apiKeys.quotaMonthlySuffix') : ''}</span>
+                    <span className="text-ink-3"> cr</span>
                   </>
                   : <>
                     <span className="text-ink-3">$</span>
                     <b className="font-semibold text-ink">{used.toFixed(2)}</b> / {apiKey.spendingLimit.toFixed(2)}
-                    {isMonthly && <span className="text-ink-3">{t('apiKeys.quotaMonthlySuffix')}</span>}
                   </>}
               </span>
               <span className={`font-semibold ${tone.text}`}>{Math.round(percent)}%</span>
             </div>
+            {/* 周期标签独立成行：挂在数字尾部时太容易被读成单位的一部分（「cr / 月」）而漏看 */}
+            {isMonthly && (
+              <span
+                className="inline-flex w-fit items-center gap-[3px] rounded-[4px] bg-brand-soft px-[5px] py-px text-[10px] font-semibold leading-[14px] text-brand"
+                title={t('apiKeys.quotaMonthlyHintShort')}
+              >
+                <CalendarRange className="size-[9px]" strokeWidth={2} aria-hidden="true" />
+                {t('apiKeys.quotaMonthlyBadge')}
+              </span>
+            )}
             <span className="flex h-[5px] overflow-hidden rounded-full bg-track">
               <span
                 className="block h-full rounded-full transition-all duration-300"
@@ -393,6 +410,14 @@ export function ApiKeyRow({
             </DropdownMenuTrigger>
             <DropdownMenuContent>
               {/* 与旧卡片同条件：无请求记录时不可重置 */}
+              <DropdownMenuItem onSelect={onResetQuota} disabled={requests === 0}>
+                <RotateCcw className="size-[13px]" strokeWidth={1.7} />
+                {t('apiKeys.resetQuotaTitle')}
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={onResetRecords} disabled={requests === 0}>
+                <Eraser className="size-[13px]" strokeWidth={1.7} />
+                {t('apiKeys.resetRecordsTitle')}
+              </DropdownMenuItem>
               <DropdownMenuItem onSelect={onResetUsage} disabled={requests === 0}>
                 <RotateCcw className="size-[13px]" strokeWidth={1.7} />
                 {t('apiKeys.resetUsageTitle')}

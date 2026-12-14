@@ -422,9 +422,16 @@ export async function getAllUsage(): Promise<UsageSummary[]> {
   return data
 }
 
-// 重置单个 API Key 用量
-export async function resetKeyUsage(id: number): Promise<SuccessResponse> {
-  const { data } = await api.delete<SuccessResponse>(`/api-keys/${id}/usage`)
+export type ApiKeyUsageResetScope = 'all' | 'records' | 'quota'
+
+// 重置单个 API Key 用量；scope 决定动请求日志、额度还是两者
+export async function resetKeyUsage(
+  id: number,
+  scope: ApiKeyUsageResetScope = 'all',
+): Promise<SuccessResponse> {
+  const { data } = await api.delete<SuccessResponse>(`/api-keys/${id}/usage`, {
+    params: { scope },
+  })
   return data
 }
 

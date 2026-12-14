@@ -507,7 +507,10 @@ impl MultiTokenManager {
     /// 刷新冷却与刷新后回写。此前这里复制了一份刷新逻辑，漏掉 API Key 短路分支——
     /// API Key 凭据没有 expires_at，is_token_expired 会 unwrap_or(true)，
     /// 于是每次额度/模型查询都必然走刷新、撞上 refresh_token 的拒绝守卫而 100% 失败。
-    pub(crate) async fn acquire_token_for_id(&self, id: u64) -> anyhow::Result<(KiroCredentials, String)> {
+    pub(crate) async fn acquire_token_for_id(
+        &self,
+        id: u64,
+    ) -> anyhow::Result<(KiroCredentials, String)> {
         let (credentials, identity_version) = {
             let entries = self.entries.lock();
             entries

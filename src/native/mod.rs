@@ -159,9 +159,17 @@ pub(crate) fn authenticate_native_api_key(
             quota_window,
             bound_credential_ids,
             bound_codex_ids: _,
+            quota_reset,
         } => {
             if let Some(snapshot) = spending_limit.and_then(|limit| {
-                quota::quota_usage(usage_tracker, id, limit, &limit_unit, &quota_window)
+                quota::quota_usage(
+                    usage_tracker,
+                    id,
+                    limit,
+                    &limit_unit,
+                    &quota_window,
+                    quota_reset.as_ref(),
+                )
             }) && snapshot.exceeded()
             {
                 tracing::warn!(

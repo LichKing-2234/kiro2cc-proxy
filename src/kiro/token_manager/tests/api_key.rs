@@ -35,7 +35,11 @@ pub(crate) mod tests {
         let mut missing = KiroCredentials::default();
         missing.auth_method = Some("api_key".to_string());
         let err = validate_refresh_token(&missing).unwrap_err().to_string();
-        assert!(err.contains("kiroApiKey"), "错误信息应指明 kiroApiKey: {}", err);
+        assert!(
+            err.contains("kiroApiKey"),
+            "错误信息应指明 kiroApiKey: {}",
+            err
+        );
 
         // key 为空白串同样报错
         let mut blank = api_key_cred("   ");
@@ -86,7 +90,11 @@ pub(crate) mod tests {
             Ok(_) => panic!("缺少 kiroApiKey 时不应返回 token"),
             Err(e) => e.to_string(),
         };
-        assert!(msg.contains("kiroApiKey"), "错误应指明缺少 kiroApiKey: {}", msg);
+        assert!(
+            msg.contains("kiroApiKey"),
+            "错误应指明缺少 kiroApiKey: {}",
+            msg
+        );
     }
 
     #[test]
@@ -122,7 +130,9 @@ pub(crate) mod tests {
     fn test_invalid_config_disabled_reason_describes_root_cause() {
         // 面板/日志需要能区分"配置错误"与"手动禁用"、"连续失败"
         assert!(
-            DisabledReason::InvalidConfig.describe().contains("kiroApiKey"),
+            DisabledReason::InvalidConfig
+                .describe()
+                .contains("kiroApiKey"),
             "禁用原因应指明缺少 kiroApiKey"
         );
         assert_ne!(
@@ -170,10 +180,7 @@ pub(crate) mod tests {
         assert_eq!(added.masked_api_key.as_deref(), Some("ksk_...1234"));
         assert_eq!(added.auth_method.as_deref(), Some("api_key"));
         // API Key 凭据不应被补全 profileArn
-        assert!(
-            !added.has_profile_arn,
-            "API Key 凭据不得携带 profileArn"
-        );
+        assert!(!added.has_profile_arn, "API Key 凭据不得携带 profileArn");
     }
 
     #[test]

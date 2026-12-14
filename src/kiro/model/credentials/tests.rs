@@ -1431,7 +1431,10 @@ fn test_debug_redacts_kiro_api_key() {
     let mut cred = KiroCredentials::default();
     cred.kiro_api_key = Some("ksk_super_secret".to_string());
     let dbg = format!("{:?}", cred);
-    assert!(!dbg.contains("ksk_super_secret"), "API Key 不得出现在日志里");
+    assert!(
+        !dbg.contains("ksk_super_secret"),
+        "API Key 不得出现在日志里"
+    );
     assert!(dbg.contains("kiro_api_key"));
 }
 

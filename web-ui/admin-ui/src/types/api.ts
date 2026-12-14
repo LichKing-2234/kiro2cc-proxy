@@ -215,6 +215,15 @@ export interface ApiKeyItem {
   activatedAt: string | null
   boundCredentialIds?: number[]
   boundCodexIds?: number[]
+  /** 「仅重置额度」基线；存在时额度判定与当月展示从该基线之后累计 */
+  quotaReset?: {
+    resetAt: string
+    month: string
+    totalCredits: number
+    totalCost: number
+    monthCredits: number
+    monthCost: number
+  } | null
 }
 
 export interface CreateApiKeyRequest {

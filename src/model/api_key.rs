@@ -74,6 +74,22 @@ fn validate_api_key_params(
     Ok(())
 }
 
+/// 管理员执行「仅重置额度」时的用量基线。
+///
+/// 保留历史用量与请求日志，只让额度判定从基线之后重新累计：
+/// - `month`/`month_credits`/`month_cost`：重置时的 CST 月份与当月用量，用于月度额度；
+/// - `total_credits`/`total_cost`：重置时的累计用量，用于 lifetime 额度。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuotaResetBaseline {
+    pub reset_at: DateTime<Utc>,
+    pub month: String,
+    pub total_credits: f64,
+    pub total_cost: f64,
+    pub month_credits: f64,
+    pub month_cost: f64,
+}
+
 /// 单个 API Key
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -119,6 +135,10 @@ pub struct ApiKey {
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bound_codex_ids: Option<Vec<u64>>,
+    /// 最近一次「仅重置额度」的基线；None 表示额度按全部历史累计
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quota_reset: Option<QuotaResetBaseline>,
 }
 
 fn default_enabled() -> bool {
@@ -174,6 +194,7 @@ impl ApiKey {
             activated_at: None,
             bound_credential_ids,
             bound_codex_ids: None,
+            quota_reset: None,
         };
         // 创建即激活：duration_days 有值时从当前时刻起算有效期
         api_key.activate();
@@ -235,6 +256,7 @@ pub enum ApiKeyAuthResult {
         quota_window: String,
         bound_credential_ids: Option<Vec<u64>>,
         bound_codex_ids: Option<Vec<u64>>,
+        quota_reset: Option<QuotaResetBaseline>,
     },
     /// Key 已被禁用
     Disabled,
@@ -514,6 +536,7 @@ impl ApiKeyManager {
                         quota_window: normalize_quota_window(&api_key.quota_window).to_string(),
                         bound_credential_ids: api_key.bound_credential_ids.clone(),
                         bound_codex_ids: api_key.bound_codex_ids.clone(),
+                        quota_reset: api_key.quota_reset.clone(),
                     }
                 }
             }
@@ -534,6 +557,7 @@ impl ApiKeyManager {
                 quota_window: normalize_quota_window(&api_key.quota_window).to_string(),
                 bound_credential_ids: api_key.bound_credential_ids.clone(),
                 bound_codex_ids: api_key.bound_codex_ids.clone(),
+                quota_reset: api_key.quota_reset.clone(),
             },
             None => ApiKeyAuthResult::NotFound,
         }
@@ -710,6 +734,26 @@ impl ApiKeyManager {
         Ok(Some(api_key))
     }
 
+    /// 设置 / 清除「仅重置额度」基线（保留历史用量与请求日志）
+    pub fn set_quota_reset(
+        &self,
+        id: u32,
+        baseline: Option<QuotaResetBaseline>,
+    ) -> anyhow::Result<Option<ApiKey>> {
+        let _writer = self.save_lock.lock();
+        let store = self.store.upgradable_read();
+        let Some(&idx) = store.by_id.get(&id) else {
+            return Ok(None);
+        };
+        let mut api_key = store.keys[idx].clone();
+        api_key.quota_reset = baseline;
+        self.save_replacement(&store, idx, &api_key)?;
+        let mut store = RwLockUpgradableReadGuard::upgrade(store);
+        store.keys[idx] = api_key.clone();
+        store.refresh_meta_for_id(id);
+        Ok(Some(api_key))
+    }
+
     /// 删除 key
     pub fn delete(&self, id: u32) -> anyhow::Result<bool> {
         let _writer = self.save_lock.lock();
@@ -760,8 +804,18 @@ mod tests {
     }
 
     fn create_key(mgr: &ApiKeyManager, name: &str) -> ApiKey {
-        mgr.create(name.to_string(), None, None, None, None, None, None, None, true)
-            .unwrap()
+        mgr.create(
+            name.to_string(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            true,
+        )
+        .unwrap()
     }
 
     #[test]
@@ -770,7 +824,17 @@ mod tests {
         let path = dir.keys_path();
         let mgr = ApiKeyManager::load(&path).unwrap();
         let key = mgr
-            .create("active".into(), None, None, None, None, Some(1.0), None, None, true)
+            .create(
+                "active".into(),
+                None,
+                None,
+                None,
+                None,
+                Some(1.0),
+                None,
+                None,
+                true,
+            )
             .unwrap();
         let original_expiry = mgr.get_by_id(key.id).unwrap().expires_at.unwrap();
         let renew = || {
@@ -792,8 +856,18 @@ mod tests {
         fs::rename(&path, dir.0.join("previous")).unwrap();
         fs::create_dir(&path).unwrap();
         assert!(
-            mgr.create("failed".into(), None, None, None, None, None, None, None, true)
-                .is_err()
+            mgr.create(
+                "failed".into(),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                true
+            )
+            .is_err()
         );
         assert_eq!(*mgr.save_lock.lock(), key.id);
         assert!(renew().is_err());
@@ -982,7 +1056,17 @@ mod tests {
         let mgr = ApiKeyManager::load(dir.keys_path()).unwrap();
         // 创建 7 天有效期的 Key（创建即激活，expires_at = now + 7d）
         let key = mgr
-            .create("k1".to_string(), None, None, None, None, Some(7.0), None, None, true)
+            .create(
+                "k1".to_string(),
+                None,
+                None,
+                None,
+                None,
+                Some(7.0),
+                None,
+                None,
+                true,
+            )
             .unwrap();
         assert!(key.activated_at.is_some() && key.expires_at.is_some());
         // 禁用（此时仍在有效期内）
@@ -1122,7 +1206,16 @@ mod tests {
 
     #[test]
     fn invalid_stored_duration_is_expired_before_first_use() {
-        let mut key = ApiKey::new(1, "legacy".into(), None, None, "usd".into(), "lifetime".into(), None, None);
+        let mut key = ApiKey::new(
+            1,
+            "legacy".into(),
+            None,
+            None,
+            "usd".into(),
+            "lifetime".into(),
+            None,
+            None,
+        );
         for days in [
             0.0,
             -1.0,
@@ -1141,7 +1234,17 @@ mod tests {
         let dir = TempDirGuard::new();
         let mgr = ApiKeyManager::load(dir.keys_path()).unwrap();
         let key = mgr
-            .create("c".into(), None, None, None, None, None, None, Some(vec![3, 5]), true)
+            .create(
+                "c".into(),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(vec![3, 5]),
+                true,
+            )
             .unwrap();
         let bound = |k: &str| match mgr.authenticate(k) {
             ApiKeyAuthResult::Valid {
@@ -1166,8 +1269,19 @@ mod tests {
         .unwrap();
         assert_eq!(bound(&key.key), Some(vec![3, 5]));
         // null 清除绑定
-        mgr.update(key.id, None, None, None, None, None, None, None, None, Some(None))
-            .unwrap();
+        mgr.update(
+            key.id,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(None),
+        )
+        .unwrap();
         assert_eq!(bound(&key.key), None);
         // 落盘后重新加载仍保留
         mgr.update(
@@ -1191,12 +1305,50 @@ mod tests {
     }
 
     #[test]
+    fn quota_reset_baseline_roundtrips_through_persistence() {
+        let dir = TempDirGuard::new();
+        let mgr = ApiKeyManager::load(dir.keys_path()).unwrap();
+        let key = create_key(&mgr, "quota-reset");
+        let baseline = QuotaResetBaseline {
+            reset_at: Utc::now(),
+            month: "2026-12".into(),
+            total_credits: 100.0,
+            total_cost: 10.0,
+            month_credits: 40.0,
+            month_cost: 4.0,
+        };
+        assert!(
+            mgr.set_quota_reset(key.id, Some(baseline.clone()))
+                .unwrap()
+                .is_some()
+        );
+        let reloaded = ApiKeyManager::load(dir.keys_path()).unwrap();
+        let stored = reloaded.get_by_id(key.id).unwrap().quota_reset.unwrap();
+        assert_eq!(stored.month, baseline.month);
+        assert_eq!(stored.total_credits, baseline.total_credits);
+        assert_eq!(stored.month_cost, baseline.month_cost);
+
+        reloaded.set_quota_reset(key.id, None).unwrap();
+        assert!(reloaded.get_by_id(key.id).unwrap().quota_reset.is_none());
+    }
+
+    #[test]
     fn test_extreme_duration_days_rejected_without_panic() {
         let dir = TempDirGuard::new();
         let mgr = ApiKeyManager::load(dir.keys_path()).unwrap();
         assert!(
-            mgr.create("bad1".into(), None, None, None, None, Some(1e12), None, None, true)
-                .is_err()
+            mgr.create(
+                "bad1".into(),
+                None,
+                None,
+                None,
+                None,
+                Some(1e12),
+                None,
+                None,
+                true
+            )
+            .is_err()
         );
         assert!(
             mgr.create(
@@ -1213,12 +1365,32 @@ mod tests {
             .is_err()
         );
         assert!(
-            mgr.create("bad3".into(), None, None, None, None, Some(-1.0), None, None, true)
-                .is_err()
+            mgr.create(
+                "bad3".into(),
+                None,
+                None,
+                None,
+                None,
+                Some(-1.0),
+                None,
+                None,
+                true
+            )
+            .is_err()
         );
         assert!(
-            mgr.create("bad4".into(), None, Some(-5.0), None, None, None, None, None, true)
-                .is_err()
+            mgr.create(
+                "bad4".into(),
+                None,
+                Some(-5.0),
+                None,
+                None,
+                None,
+                None,
+                None,
+                true
+            )
+            .is_err()
         );
     }
 
@@ -1245,7 +1417,18 @@ mod tests {
         assert!(active.expires_at.is_some());
 
         let never = mgr
-            .update(key.id, None, None, None, None, None, None, Some(None), None, None)
+            .update(
+                key.id,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(None),
+                None,
+                None,
+            )
             .unwrap()
             .unwrap();
         assert!(never.duration_days.is_none());

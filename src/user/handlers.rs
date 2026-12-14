@@ -93,7 +93,15 @@ pub async fn get_usage(
 
     // 月度额度：额外给出当月（CST）用量，前端据此画「当月 / 额度」而不是「累计 / 额度」
     let month = crate::model::usage::cst_current_month();
-    let month_totals = state.usage_tracker.get_month_totals(ctx.key_id, &month);
+    let mut month_totals = state.usage_tracker.get_month_totals(ctx.key_id, &month);
+    // 「仅重置额度」保留历史，但用户端展示的当月已用应从基线之后起算，
+    // 否则页面会显示已超额而实际请求仍被放行。
+    if let Some(baseline) = ctx.quota_reset.as_ref()
+        && baseline.month == month
+    {
+        month_totals.credits = (month_totals.credits - baseline.month_credits).max(0.0);
+        month_totals.cost = (month_totals.cost - baseline.month_cost).max(0.0);
+    }
 
     let response = UsageResponse {
         id: ctx.key_id,
@@ -211,6 +219,7 @@ async fn codex_usage_hides_account_from_key_holder() {
         spending_limit: None,
         limit_unit: "usd".into(),
         quota_window: "lifetime".into(),
+        quota_reset: None,
     };
     let response = get_usage_records(
         State(state),

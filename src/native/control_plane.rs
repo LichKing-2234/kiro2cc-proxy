@@ -644,7 +644,10 @@ mod tests {
         assert_eq!(body["enterpriseManagementStatus"], "NOT_ELIGIBLE");
         // 必须恰好一个字段：客户端只读 status，多余字段没有消费者
         assert_eq!(body.as_object().unwrap().len(), 1);
-        for status in serde_json::json!(["NOT_ELIGIBLE", "DISABLED"]).as_array().unwrap() {
+        for status in serde_json::json!(["NOT_ELIGIBLE", "DISABLED"])
+            .as_array()
+            .unwrap()
+        {
             let value = status.as_str().unwrap();
             assert!(
                 matches!(value, "NOT_ELIGIBLE" | "DISABLED" | "UNCHANGED" | "ENABLED"),
@@ -652,5 +655,4 @@ mod tests {
             );
         }
     }
-
 }

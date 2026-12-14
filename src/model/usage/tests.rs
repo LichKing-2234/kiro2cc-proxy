@@ -1776,7 +1776,6 @@ fn test_pricing_infer_cache_read_skips_unmeasured_models() {
             "{model}"
         );
     }
-
 }
 
 /// 按 API Key 分组：与 by-model 同一份日汇总、同一套过滤语义
@@ -1875,6 +1874,42 @@ async fn test_key_summaries_group_range_and_filter() {
     assert_eq!(no_labels.len(), 2);
     assert!(no_labels.iter().any(|k| k.label == "#1"));
 
+    cleanup_usage_path(&path);
+}
+
+#[tokio::test]
+async fn reset_records_keeps_aggregate_while_reset_all_clears_everything() {
+    let path = temp_usage_path("reset_scopes");
+    let tracker = UsageTracker::load(&path).unwrap();
+    let options = || RecordOptions {
+        credits_used: Some(1.5),
+        ..Default::default()
+    };
+    tracker.record(1, "claude-sonnet-4.6".into(), 10, 5, options());
+    let before = tracker.get_summary(1);
+    assert_eq!(before.total_requests, 1);
+    assert!((before.total_credits - 1.5).abs() < 1e-9);
+    assert_eq!(
+        tracker.get_records_paged(1, 1, 10, &HashMap::new()).total,
+        1
+    );
+
+    // records-only：请求明细清空，聚合与额度保持不变
+    tracker.reset_records(1).unwrap();
+    let after_records = tracker.get_summary(1);
+    assert_eq!(after_records.total_requests, before.total_requests);
+    assert!((after_records.total_credits - before.total_credits).abs() < 1e-9);
+    assert_eq!(
+        tracker.get_records_paged(1, 1, 10, &HashMap::new()).total,
+        0
+    );
+
+    // all：明细、日汇总与遗留基数全部清空
+    tracker.record(1, "claude-sonnet-4.6".into(), 10, 5, options());
+    tracker.reset(1).unwrap();
+    let after_all = tracker.get_summary(1);
+    assert_eq!(after_all.total_requests, 0);
+    assert_eq!(after_all.total_credits, 0.0);
     cleanup_usage_path(&path);
 }
 

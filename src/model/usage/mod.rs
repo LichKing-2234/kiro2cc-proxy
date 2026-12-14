@@ -867,6 +867,16 @@ impl UsageTracker {
         from_records.max(from_daily).max(from_legacy)
     }
 
+    /// 只清空请求明细；日汇总、遗留基数与额度基线保持不变
+    pub fn reset_records(&self, api_key_id: u32) -> anyhow::Result<()> {
+        {
+            let mut records = self.records.write();
+            records.remove_key(api_key_id);
+        }
+        self.writer.mark_dirty();
+        Ok(())
+    }
+
     /// 重置指定 API Key 的用量（明细、日汇总、遗留基数一并清除）
     pub fn reset(&self, api_key_id: u32) -> anyhow::Result<()> {
         let mut records = self.records.write();

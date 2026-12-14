@@ -210,6 +210,7 @@ pub async fn auth_middleware(
                 quota_window,
                 bound_credential_ids,
                 bound_codex_ids,
+                quota_reset,
             } => {
                 // 额度检查：口径统一在 model::quota（credits/USD × 累计/自然月）
                 if let Some(snapshot) = spending_limit.and_then(|limit| {
@@ -219,6 +220,7 @@ pub async fn auth_middleware(
                         limit,
                         &limit_unit,
                         &quota_window,
+                        quota_reset.as_ref(),
                     )
                 }) && snapshot.exceeded()
                 {

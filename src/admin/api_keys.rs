@@ -17,6 +17,7 @@ use super::{
     },
 };
 use crate::common::download::csv_attachment;
+use crate::model::api_key::QuotaResetBaseline;
 use crate::model::usage::{ExportAudience, ExportScope, UsageFilter};
 
 /// GET /api/admin/server-info
@@ -237,21 +238,104 @@ pub async fn get_key_usage_range(
     Json(tracker.get_range_summary_for_key(id, days)).into_response()
 }
 
-/// DELETE /api/admin/api-keys/:id/usage
-/// 重置单个 API Key 的用量记录
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ResetUsageScope {
+    /// 请求明细 + 日汇总 + 遗留基数 + 额度基线全部清除（旧行为）
+    All,
+    /// 只清空请求明细，保留用量/额度
+    Records,
+    /// 只重置额度消耗，保留历史用量与请求明细
+    Quota,
+}
+
+fn parse_reset_usage_scope(raw: Option<&str>) -> Result<ResetUsageScope, &'static str> {
+    match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        None | Some("all") => Ok(ResetUsageScope::All),
+        Some("records") => Ok(ResetUsageScope::Records),
+        Some("quota") => Ok(ResetUsageScope::Quota),
+        Some(_) => Err("scope 仅支持 all / records / quota"),
+    }
+}
+
+/// DELETE /api/admin/api-keys/:id/usage?scope=all|records|quota
+///
+/// - `all`（默认，兼容旧管理端）：清除请求明细、日汇总与额度基线；
+/// - `records`：只清空请求明细，保留用量统计与额度；
+/// - `quota`：只重置额度消耗，保留历史用量与请求明细。
 pub async fn reset_key_usage(
     State(state): State<AdminState>,
     Path(id): Path<u32>,
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> impl IntoResponse {
+    let scope = match parse_reset_usage_scope(params.get("scope").map(String::as_str)) {
+        Ok(scope) => scope,
+        Err(message) => return bad_request(message),
+    };
     let Some(tracker) = &state.usage_tracker else {
         let error = AdminErrorResponse::internal_error("用量追踪未启用");
         return (StatusCode::SERVICE_UNAVAILABLE, Json(error)).into_response();
     };
-    match tracker.reset(id) {
-        Ok(()) => Json(SuccessResponse::new(format!("API Key #{} 用量已重置", id))).into_response(),
-        Err(e) => {
-            let error = AdminErrorResponse::internal_error(e.to_string());
-            (StatusCode::INTERNAL_SERVER_ERROR, Json(error)).into_response()
+
+    match scope {
+        ResetUsageScope::All => {
+            if let Err(e) = tracker.reset(id) {
+                let error = AdminErrorResponse::internal_error(e.to_string());
+                return (StatusCode::INTERNAL_SERVER_ERROR, Json(error)).into_response();
+            }
+            // 清掉额度基线（若存在）；Key 已被删除时静默忽略
+            if let Some(manager) = &state.api_key_manager
+                && let Err(e) = manager.set_quota_reset(id, None)
+            {
+                tracing::warn!(api_key_id = id, error = %e, "清除 API Key 额度基线失败（用量已重置）");
+            }
+            Json(SuccessResponse::new(format!(
+                "API Key #{} 的请求日志、用量与额度已全部重置",
+                id
+            )))
+            .into_response()
+        }
+        ResetUsageScope::Records => match tracker.reset_records(id) {
+            Ok(()) => Json(SuccessResponse::new(format!(
+                "API Key #{} 的请求日志已清空（用量与额度保留）",
+                id
+            )))
+            .into_response(),
+            Err(e) => {
+                let error = AdminErrorResponse::internal_error(e.to_string());
+                (StatusCode::INTERNAL_SERVER_ERROR, Json(error)).into_response()
+            }
+        },
+        ResetUsageScope::Quota => {
+            let Some(manager) = &state.api_key_manager else {
+                let error = AdminErrorResponse::internal_error("API Key 管理未启用");
+                return (StatusCode::SERVICE_UNAVAILABLE, Json(error)).into_response();
+            };
+            let summary = tracker.get_summary(id);
+            let month = crate::model::usage::cst_current_month();
+            let month_totals = tracker.get_month_totals(id, &month);
+            let baseline = QuotaResetBaseline {
+                reset_at: chrono::Utc::now(),
+                month,
+                total_credits: summary.total_credits,
+                total_cost: summary.total_cost,
+                month_credits: month_totals.credits,
+                month_cost: month_totals.cost,
+            };
+            match manager.set_quota_reset(id, Some(baseline)) {
+                Ok(Some(_)) => Json(SuccessResponse::new(format!(
+                    "API Key #{} 的额度已重置（历史用量与请求日志保留）",
+                    id
+                )))
+                .into_response(),
+                Ok(None) => {
+                    let error = AdminErrorResponse::not_found(format!("API Key #{} 不存在", id));
+                    (StatusCode::NOT_FOUND, Json(error)).into_response()
+                }
+                Err(e) => {
+                    let error = AdminErrorResponse::internal_error(e.to_string());
+                    (StatusCode::INTERNAL_SERVER_ERROR, Json(error)).into_response()
+                }
+            }
         }
     }
 }
@@ -1148,7 +1232,16 @@ mod tests {
         use crate::model::api_key::{ApiKey, ApiKeyAuthResult, ApiKeyManager};
         let guard = TempDirGuard::new();
         let path = guard.0.join("keys.json");
-        let mut original = ApiKey::new(1, "old".into(), None, None, "usd".into(), "lifetime".into(), Some(1.0), None);
+        let mut original = ApiKey::new(
+            1,
+            "old".into(),
+            None,
+            None,
+            "usd".into(),
+            "lifetime".into(),
+            Some(1.0),
+            None,
+        );
         // ApiKey::new 创建即激活会按有效期重算到期时间，这里显式改写为极限值以触发续期溢出
         original.activated_at = Some(chrono::Utc::now());
         original.expires_at = Some(chrono::DateTime::<chrono::Utc>::MAX_UTC);

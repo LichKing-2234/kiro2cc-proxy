@@ -179,7 +179,9 @@ impl KiroCredentials {
         if !self.is_api_key_credential() {
             return None;
         }
-        self.kiro_api_key.as_deref().filter(|k| !k.trim().is_empty())
+        self.kiro_api_key
+            .as_deref()
+            .filter(|k| !k.trim().is_empty())
     }
 
     /// 缺失或为空字符串（脏数据）时按账号类型自动补全 fallback ARN（social → 固定

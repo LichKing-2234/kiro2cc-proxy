@@ -218,7 +218,10 @@ mod tests {
 
         let first = generate_from_credentials(&cred, &config);
         assert_eq!(first.len(), 64);
-        assert_ne!(first, sha256_hex(&format!("KotlinNativeAPI/{}", "a".repeat(150))));
+        assert_ne!(
+            first,
+            sha256_hex(&format!("KotlinNativeAPI/{}", "a".repeat(150)))
+        );
         // 兜底值进程内稳定
         assert_eq!(first, generate_from_credentials(&cred, &config));
     }

@@ -96,9 +96,7 @@ impl DisabledReason {
                 "缺少 profileArn，无法发起对话请求，需在账号配置中补充"
             }
             DisabledReason::TooManyRefreshFailures => "因连续 Token 刷新失败被自动禁用",
-            DisabledReason::InvalidConfig => {
-                "配置不完整（authMethod=api_key 但缺少 kiroApiKey）"
-            }
+            DisabledReason::InvalidConfig => "配置不完整（authMethod=api_key 但缺少 kiroApiKey）",
         }
     }
 }
