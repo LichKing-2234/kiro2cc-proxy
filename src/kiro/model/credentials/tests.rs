@@ -237,6 +237,7 @@ fn test_fill_missing_profile_arn_infers_idc_from_oidc_creds() {
     let mut cred = KiroCredentials {
         client_id: Some("c".to_string()),
         client_secret: Some("s".to_string()),
+        kiro_api_key: None,
         ..Default::default()
     };
     assert!(cred.fill_missing_profile_arn());
@@ -279,6 +280,7 @@ fn test_fallback_profile_arn_value_empty_auth_method_falls_back_to_inference() {
         auth_method: Some("   ".to_string()),
         client_id: Some("c".to_string()),
         client_secret: Some("s".to_string()),
+        kiro_api_key: None,
         ..Default::default()
     };
     assert_eq!(
@@ -302,6 +304,7 @@ fn test_enterprise_provider_never_gets_builder_id_placeholder() {
             auth_method: Some("idc".to_string()),
             client_id: Some("c".to_string()),
             client_secret: Some("s".to_string()),
+            kiro_api_key: None,
             provider: Some(provider.to_string()),
             ..Default::default()
         };
@@ -350,6 +353,7 @@ fn test_is_idc_infers_from_oidc_fields_only_when_auth_method_missing() {
     let mut cred = KiroCredentials {
         client_id: Some("cid".to_string()),
         client_secret: Some("secret".to_string()),
+        kiro_api_key: None,
         ..Default::default()
     };
     assert!(cred.is_idc());
@@ -429,6 +433,7 @@ fn test_to_json() {
         auth_method: Some("social".to_string()),
         client_id: None,
         client_secret: None,
+        kiro_api_key: None,
         provider: None,
         token_endpoint: None,
         scopes: None,
@@ -558,6 +563,7 @@ fn test_region_field_serialization() {
         auth_method: None,
         client_id: None,
         client_secret: None,
+        kiro_api_key: None,
         provider: None,
         token_endpoint: None,
         scopes: None,
@@ -599,6 +605,7 @@ fn test_region_field_none_not_serialized() {
         auth_method: None,
         client_id: None,
         client_secret: None,
+        kiro_api_key: None,
         provider: None,
         token_endpoint: None,
         scopes: None,
@@ -726,6 +733,7 @@ fn test_region_roundtrip() {
         auth_method: Some("social".to_string()),
         client_id: None,
         client_secret: None,
+        kiro_api_key: None,
         provider: None,
         token_endpoint: None,
         scopes: None,
@@ -1118,6 +1126,7 @@ fn test_debug_redacts_sensitive_fields() {
         access_token: Some("secret_access".to_string()),
         refresh_token: Some("secret_refresh".to_string()),
         client_secret: Some("secret_client".to_string()),
+        kiro_api_key: None,
         proxy_password: Some("secret_proxy_pw".to_string()),
         email: Some("user@example.com".to_string()),
         ..Default::default()
